@@ -9,8 +9,8 @@ the Pi socket's pads 1, 2 and 39 where the Pi's pins are (a flipped
 footprint can mirror pad 2 to the wrong side of pad 1 and still look right
 from above), the plugs' twelve pads each on the Pmod pad field, the two
 holes on the Pi's MT4 and MT3, nothing else on the board, every socket and
-hole pad 0.5 mm in from the edge with its courtyard inside it, the
-committed board equal to a fresh one, and the project's design rules
+hole pad 0.5 mm in from the edge, the socket's body on the board and every
+courtyard within the board's extent, the committed board equal to a fresh one, and the project's design rules
 equal to the upstream project's.
 
 Run: scripts/kicad10.sh boards-verify
@@ -61,6 +61,15 @@ HOLE_DRILL = 2.75
 #: at the plug edge by design, and so are their courtyards.
 EDGE_CLEARANCE = 0.5
 CLEARED = ("J1", "H1", "H2")
+#: The socket's body, its Fab outline on the side it is on (under the
+#: board on both), must be on the board, at any margin; the holes have no
+#: body but their land, which is their courtyard.
+BODY_LAYER = {"J1": "B.Fab"}
+#: A courtyard need only be inside the board's extent, not its outline:
+#: the SMT socket's courtyard overhangs the notch, which is air, by 0.55.
+#: On SMT the socket body ends at x' 7.25 against the notch wall at 7.15;
+#: a footprint whose body grows into the notch must fail here.
+NOTCH_WALL = {"smt": 7.15}
 COPPER = re.compile(r'^[FB]\.Cu$|^In\d+\.Cu$|^\*\.Cu$')
 
 
@@ -150,10 +159,11 @@ class Footprint:
     def pad_centre(self, pad: list) -> tuple[float, float]:
         return self.place(*nums(child(pad, "at"))[:2])
 
-    def courtyard(self) -> list[list]:
+    def drawing(self, match) -> list[list]:
+        """The footprint's lines and circles on the layers match accepts."""
         return [g for g in self.node if isinstance(g, list) and g
-                and g[0].startswith("fp_") and child(g, "layer")
-                and layer(g).endswith(".CrtYd")]
+                and g[0] in ("fp_line", "fp_circle", "fp_rect", "fp_poly", "fp_arc")
+                and child(g, "layer") and match(layer(g))]
 
 
 def footprints(board: list) -> dict[str, Footprint]:
@@ -402,9 +412,10 @@ def pad_outline(fp: Footprint, pad: list):
     raise SystemExit(f"{fp.ref} pad {pad[1]} is a {shape}, which this does not measure")
 
 
-def courtyard_points(fp: Footprint, step=0.05):
-    """Points along a footprint's courtyard, tab frame, every 0.05 or so."""
-    for g in fp.courtyard():
+def drawing_points(fp: Footprint, match, step=0.05):
+    """Points along a footprint's drawing on some layers, tab frame, every
+    0.05 or so."""
+    for g in fp.drawing(match):
         if g[0] == "fp_line":
             a, b = (nums(child(g, k)) for k in ("start", "end"))
             n = max(1, math.ceil(math.dist(a, b) / step))
@@ -417,7 +428,7 @@ def courtyard_points(fp: Footprint, step=0.05):
             for i in range(n):
                 yield fp.place(c[0] + r * math.cos(math.tau * i / n), c[1] + r * math.sin(math.tau * i / n))
         else:
-            raise SystemExit(f"{fp.ref}'s courtyard has a {g[0]}, which this does not measure")
+            raise SystemExit(f"{fp.ref} has a {g[0]} on {layer(g)}, which this does not measure")
 
 
 #: The closest a cleared pad comes to the edge, for the summary line.
@@ -427,6 +438,8 @@ closest: dict[str, float] = {}
 def test_edge_clearance(board, key):
     chain = outline_chain(board)
     fps = footprints(board)
+    xs, ys = zip(*(v[:2] for v in EXPECT[key]["outline"]))
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
     best = math.inf
     for ref in CLEARED:
         fp = fps[ref]
@@ -439,12 +452,23 @@ def test_edge_clearance(board, key):
             if gap < EDGE_CLEARANCE - 0.001:
                 raise SystemExit(f"{key}: {ref} pad {pad[1]} at {_k(fp.pad_centre(pad))} "
                                  f"is {gap:.3f} from the edge, under {EDGE_CLEARANCE}")
-        points = list(courtyard_points(fp))
+        points = list(drawing_points(fp, lambda name: name.endswith(".CrtYd")))
         if not points:
             raise SystemExit(f"{key}: {ref} has no courtyard")
         for p in points:
-            if not inside(chain, p):
-                raise SystemExit(f"{key}: {ref}'s courtyard at {_k(p)} is off the board")
+            if not (x0 <= p[0] <= x1 and y0 <= p[1] <= y1):
+                raise SystemExit(f"{key}: {ref}'s courtyard at {_k(p)} is outside the board's extent")
+        if ref in BODY_LAYER:
+            body = list(drawing_points(fp, lambda name: name == BODY_LAYER[ref]))
+            if not body:
+                raise SystemExit(f"{key}: {ref} has no body on {BODY_LAYER[ref]}")
+            for p in body:
+                if not inside(chain, p):
+                    raise SystemExit(f"{key}: {ref}'s body at {_k(p)} is off the board")
+            # The body may not grow past the notch wall, which clears the PoE header.
+            if key in NOTCH_WALL and min(x for x, _ in body) < NOTCH_WALL[key] - 0.001:
+                raise SystemExit(f"{key}: {ref}'s body reaches x' {min(x for x, _ in body):.2f}, "
+                                 f"into the notch at {NOTCH_WALL[key]}")
     closest[key] = best
 
 
