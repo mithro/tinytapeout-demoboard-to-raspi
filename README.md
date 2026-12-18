@@ -38,13 +38,24 @@ What changed, and why:
   or the like). Same pads, same numbers, same nets; the footprint is the
   Tiny Tapeout library's right-angle one mirrored, since the library's
   numbering would put pin 1 at the other end.
-- **10 mm shorter** at the pin-40 end. Sat on the Pi, that end reached
-  over the Pi's Ethernet or USB stack, 13.5 to 16 mm tall, which a board
-  6.3 mm up cannot clear. J10 (the auxiliary socket) and SW1 (the user
-  button, with R1, R2 and C1) were there; they go. **J9**, the clock/reset
-  socket on the underside, goes too: it dropped onto the demoboard's pins
-  from above and cannot reach them from beside it. J8 on top stays, for a
-  flying lead.
+- **The Pi's length, with a tab over the Pi.** The board is 85 mm long,
+  its ends in line with the Pi's. Only a tab of it lies over the Pi: the
+  HAT's 65 mm width, from just outside the Pi's edge up to the socket edge,
+  carrying J1 and two unplated 2.75 mm holes, **H1 and H2**, on the Pi's
+  MT4 and MT3, for M2.5 standoffs. A notch in the tab beside pin 40, 6.5 by
+  2.3 mm, clears the 3B+/4B PoE header, 8.5 mm tall under a board 6.34 mm
+  up. At the USB end the body stays below the tab, outside the Pi's edge,
+  so nothing lies over the Ethernet or USB stack, 13.5 to 16 mm tall. The
+  body can later grow past either end of the Pi.
+- **What went at the pin-40 end.** J10 (the auxiliary socket) and SW1 (the
+  user button, with R1, R2 and C1) were there; they go. **J9**, the
+  clock/reset socket on the underside, goes too: it dropped onto the
+  demoboard's pins from above and cannot reach them from beside it. J8 on
+  top stays, for a flying lead.
+- **J11**, the power jumper, sat where H1 goes; it is now left of J5, on
+  the body, with its 3v3/PWR marking. FID2 moved out of H2's land, below
+  it. The 3V3 rail turns down before the notch and runs to J11 between H1
+  and the socket's last pins.
 - **J1 pin 17**, the Pi's second 3V3 pin, is not connected; pin 1 feeds
   the 3V3 rail. The rail ran on the back along the top edge, where the
   socket's outer row of pads now is, so it moved to the front along the
@@ -54,16 +65,20 @@ What changed, and why:
   pin 17 up to the rail would cut the strip and box pin 9 in. The Pi's two
   3V3 pins are one rail, and the socket contact is rated 3 A against three
   Pmods' 100 mA each.
-- **Fits a Raspberry Pi 5 or 3B.** Not a 3B+ or 4B: their PoE header
-  stands 8.5 mm tall 0.4 mm from pin 39's pad, under a board that sits
-  2.54 + 3.8 = 6.34 mm up.
+- **Shaped to fit the Pi 3B, 3B+, 4B and 5, and the Zero W and Zero 2 W**
+  (the Zeros on H1 and H2 only, their two holes beside the header, the
+  body overhanging). The part-by-part check against each model is
+  `ACC-FIT-DRMOD` in fpgas.online-mechanical.
 
 Heights, for anyone mounting the pair: the board's underside is 6.34 mm
 above the Pi's top face and its top 7.94; its plug rows are then 1.27 and
 3.81 mm above that, and a standard right-angle Pmod host socket has its
 rows 4.53 and 7.07 mm above its own board, so the FPGA board's top face
-sits **4.68 mm above the Pi's**. The mechanical drawings of this board and
-of two base plates that hold it with a Pi and a demoboard or an Arty are
+sits **4.68 mm above the Pi's**. The board's holes take **M2.5 x 6
+female/female standoffs** to the Pi: 6 mm against the 6.34 mm gap, which
+the socket's +/-0.3 mm takes up; a longer standoff would lift the socket
+off the header. The mechanical drawings of this board and of two base
+plates that hold it with a Pi and a demoboard or an Arty are
 in [fpgas.online-mechanical](https://github.com/fpgas-online/fpgas.online-mechanical)
 (`ACC-HAT-DRMOD`, `BP-TT`, `BP-ARTY`).
 
@@ -85,7 +100,9 @@ scripts/kicad10.sh images     # the renders above
 `verify` proves, under KiCad's own Python, that every part kept has every
 pad where upstream had it with its number and its net, that pin 17 is the
 one deliberate change of net, that J1's forty SMT pads sit beside their
-holes on the same nets, and that the outline is 10 mm shorter on the left
-and nothing else. `check` reports no unconnected items and no parity
-issues; what it does report is the same class of silkscreen warning and
-library notice the untouched original reports, fewer of them.
+holes on the same nets, that J11 and FID2 moved by exactly their offsets,
+that the outline is the body, tab, notch and step, that H1 and H2 sit on
+the Pi's MT4 and MT3 with a 2.75 mm drill and a 6.2 mm courtyard, and that
+J11 is clear of both lands. `check` reports no unconnected items and no
+parity issues; what it does report is the same class of silkscreen warning
+and library notice the untouched original reports, fewer of them.
