@@ -12,8 +12,10 @@
 #   scripts/kicad10.sh verify         scripts/check_direct.py, pad for pad
 #                                     against upstream's board
 #   scripts/kicad10.sh boards [DIR]   the bare THT and SMT boards, from
-#                                     scripts/make_boards.py, into DIR
-#                                     (default boards/)
+#                                     scripts/make_boards.py, into DIR,
+#                                     relative to the checkout (it is
+#                                     passed into the container; default
+#                                     boards/)
 #   scripts/kicad10.sh boards-check   DRC on both, reports into
 #                                     tmp/drc-{tht,smt}.txt
 #   scripts/kicad10.sh boards-images  their 3D renders, top, bottom, iso
@@ -116,7 +118,7 @@ case "${1:-}" in
     run kicad-cli "$@"
     ;;
   *)
-    sed -n 2,26p "$0"
+    sed -n 2,28p "$0"
     exit 2
     ;;
 esac

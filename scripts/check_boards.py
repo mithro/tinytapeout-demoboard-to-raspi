@@ -76,6 +76,10 @@ BODY_LAYER = {"J1": "B.Fab"}
 #: On SMT the socket body ends at x' 7.25 against the notch wall at 7.15;
 #: a footprint whose body grows into the notch must fail here.
 NOTCH_WALL = {"smt": 7.15}
+#: Two courtyard facts that are accepted and inherent, not regressions:
+#: H1's and H2's 6.2 mm lands (their courtyards) come 0.40 from the tab's
+#: side edges on both boards, the HAT's holes being 3.5 from the Pi's
+#: edge; and on SMT H1's land comes 0.09 from the notch floor at y' 29.0.
 #: The title block both boards carry, beside their own title.
 TITLE_BLOCK = {"rev": "v0", "date": "2026-12-19", "company": "mithro/tinytapeout-demoboard-to-raspi"}
 THICKNESS = 1.6
@@ -566,15 +570,28 @@ def test_drc(report: Path, key: str):
     lines = report.read_text().splitlines()
     if not lines or not lines[0].startswith("** Drc report for"):
         raise SystemExit(f"{key}: {report} is not a KiCad DRC report")
-    errors = []
-    for head, severity in zip(lines, lines[1:]):
+    # Only the violations section: unconnected items and parity, if any,
+    # have their own "** Found N ... **" lines after it.
+    found = [i for i, line in enumerate(lines) if line.startswith("** Found ")]
+    start = next((i for i in found if re.match(r'^\*\* Found \d+ DRC violations \*\*$', lines[i])), None)
+    if start is None:
+        raise SystemExit(f"{key}: {report} gives no count of DRC violations")
+    end = next((i for i in found if i > start), len(lines))
+    section = lines[start + 1:end]
+    errors, headings = [], 0
+    for head, severity in zip(section, section[1:]):
         if not re.match(r'^\[\w+\]: ', head):
             continue
+        headings += 1
         level = re.search(r'; (\w+)$', severity)
         if not level or level[1] not in DRC_SEVERITIES:
             raise SystemExit(f"{key}: {report} gives {head!r} the severity {severity.strip()!r}")
         if level[1] == "error":
             errors.append(head)
+    # A heading this does not recognise would drop its violation unseen.
+    count = int(re.search(r'\d+', lines[start])[0])
+    if headings != count:
+        raise SystemExit(f"{key}: {report} counts {count} DRC violations, but {headings} read")
     if errors:
         raise SystemExit(f"{key}: DRC reports {len(errors)} error(s), the first {errors[0]!r}; "
                          f"see {report.relative_to(ROOT)}")

@@ -185,7 +185,7 @@ edge, in mm; KiCad's own coordinates are x = 78.6 + x', y = 73.1 - y'.
 Every corner is rounded, outer and inner: R2.0 on the board's own corners,
 R1.0 on the notch's outer corner, and R1.0 on every inside corner (the
 notch's and where the tab meets the body). The shortest straight between
-two rounds is 0.3, on the notch's 2.3 mm sides. Checked on 2026-12-19
+two rounds is 0.3, on each of the notch's 2.3 mm sides. Checked on 2026-12-19
 against the fabs' own pages:
 
 | | JLCPCB | NextPCB standard (Rev0) | These boards |
@@ -230,7 +230,11 @@ uv run --no-project --with pillow python scripts/check_boards.py tmp/boards --im
                                   # under THT and on top of SMT
 ```
 
-DRC finds no error on either board. The THT board has ten warnings: KiCad's
-socket library is not in the project's library table, the Tiny Tapeout
+Each board's `.kicad_pro` is written from upstream's design settings, so
+it keeps upstream's rule severities, which ignore `pth_inside_courtyard`,
+`npth_inside_courtyard` and `missing_courtyard` among others; these boards
+exclude nothing beyond upstream's. DRC finds no error on either board. The
+THT board has ten warnings: KiCad's socket library is not in the project's
+library table, the Tiny Tapeout
 plugs' back silkscreen runs over two of their pads and their reference text
 on the back is not mirrored; all come from the library footprints as drawn.
