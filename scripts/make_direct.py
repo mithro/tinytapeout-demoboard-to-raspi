@@ -22,17 +22,21 @@ What changes, and why:
   sideways.  Same pads, same numbers: the right-angle footprint is the
   Tiny Tapeout library's, mirrored, because the library's numbering would
   put pin 1 at the other end of the row.
-* The board is 10 mm shorter at the pin-40 end.  Sat on the Pi that end
-  reached over the Pi's Ethernet or USB stack, which is 13.5 to 16 mm
-  tall; the cut clears every Pi model's.  J10 (the auxiliary socket) and
-  SW1 (the user button, with R1, R2 and C1) lived there; the README calls
-  everything but the headers optional, and they go.  J9, the clock/reset
-  socket on the underside, goes too: it dropped onto the demoboard's pins
-  from above and cannot reach them from beside it.  J8 on top stays, for
-  a flying lead.
-* Fits a Raspberry Pi 5 or 3B.  Not a 3B+ or 4B: their PoE header stands
-  8.5 mm tall 0.4 mm from pin 39's pad, under a board that sits at
-  2.54 + 3.8 = 6.34 mm.
+* The outline is the Pi's length, 85 mm, aligned with the Pi's two ends,
+  and only a tab of it lies over the Pi: the HAT's 65 mm width, from the
+  Pi's edge up to the socket edge, carrying J1 and two holes, H1 and H2,
+  for M2.5 standoffs to the Pi's MT4 and MT3.  A notch in the tab beside
+  pin 40 clears the 3B+/4B PoE header, 8.5 mm tall under a board that
+  sits 2.54 + 3.8 = 6.34 mm up; at the USB end the body stops at the Pi's
+  edge, so nothing lies over the Pi's Ethernet or USB stack, 13.5 to 16 mm
+  tall.  J10 (the auxiliary socket) and SW1 (the user button, with R1, R2
+  and C1) were at that end; the README calls everything but the headers
+  optional, and they go.  J9, the clock/reset socket on the underside,
+  goes too: it dropped onto the demoboard's pins from above and cannot
+  reach them from beside it.  J8 on top stays, for a flying lead.
+* J11, the power jumper, sat where H1 goes and moves onto the body, left
+  of J5; FID2, the fiducial in H2's way, moves below it.  The 3V3 rail
+  turns down before the notch instead of running through it.
 
 Run: python3 scripts/make_direct.py
 """
@@ -51,9 +55,38 @@ LIB = ROOT / "RaspmodDirect.pretty"
 #: Board frame: KiCad x = board x + OX, KiCad y = OY - board y.  The board's
 #: lower-left corner in the file, read off its Edge.Cuts.
 OX, OY = 68.6, 73.1
-#: Where the new left edge goes, in board millimetres from the old one.
+#: The 10 mm at the pin-40 end that upstream's parts there are cleared
+#: from, in board millimetres from the old left edge.
 CUT_X = 10.0
 CORNER_R = 2.0
+
+#: The tab frame, x' and y', as scripts/check_direct.py checks the board:
+#: the board frame moved CUT_X along, so pin 1 is at (57.28, 27.04) and the
+#: Pi's MT4 and MT3 at x' 4.15 and 62.15.
+TX = OX + CUT_X
+
+
+def kicad(x: float, y: float) -> tuple[float, float]:
+    """Tab frame to KiCad millimetres."""
+    return x + TX, OY - y
+
+
+#: The outline in the tab frame, counter-clockwise from the plug edge's
+#: USB-end corner: the body the Pi's length, x' -19.35 to 65.65 and up to
+#: 22.0, just outside the Pi's edge; the tab over the Pi, x' 0.65 to 65.65
+#: (the HAT's width) up to 31.3, the socket edge as it was; and the notch
+#: in the tab's pin-40 corner, to 7.15 and down to 29.0, round the 3B+ and
+#: 4B's PoE header.  R2 on the four outer corners, the indices in
+#: ROUNDED; the tab's and the notch's corners are sharp.
+OUTLINE = [(-19.35, 0.0), (65.65, 0.0), (65.65, 31.3), (7.15, 31.3),
+           (7.15, 29.0), (0.65, 29.0), (0.65, 22.0), (-19.35, 22.0)]
+ROUNDED = {0, 1, 2, 7}
+NOTCH = (0.65, 29.0, 7.15, 31.3)
+#: The Pi's MT4 and MT3, in the tab frame; 2.75 holes for M2.5, and the
+#: HAT specification's 6.2 land round each as the courtyard.
+HOLES = {"H1": (4.15, 25.81), "H2": (62.15, 25.81)}
+HOLE_DRILL, HOLE_LAND = 2.75, 6.2
+HOLE = "RaspmodDirect:MountingHole_2.75mm_M2.5_Land6.2"
 
 SOCKET = "RaspmodDirect:PinSocket_2x20_P2.54mm_SMD_CS25582_Under"
 PLUG = "RaspmodDirect:PinHeader_2x06_P2.54mm_PMODPeriph2B_TopRA_Mirror"
@@ -167,27 +200,59 @@ def replace_once(text: str, old: str, new: str) -> str:
 # the outline
 # ---------------------------------------------------------------------------
 
-def cut_outline(text: str) -> str:
-    """Move the left edge in by CUT_X, keeping the R2 corners."""
-    x0 = OX + CUT_X
+def mm(v: float) -> str:
+    """A coordinate as KiCad writes it: up to six decimals, no trailing 0s."""
+    s = f"{v:.6f}".rstrip("0").rstrip(".")
+    return "0" if s == "-0" else s
+
+
+def edge(head: str, *points: tuple[float, float]) -> str:
+    """A gr_line (start, end) or gr_arc (start, mid, end) on Edge.Cuts."""
+    names = ("start", "end") if head == "gr_line" else ("start", "mid", "end")
+    body = "".join(f"\n\t\t({n} {mm(x)} {mm(y)})" for n, (x, y) in zip(names, points))
+    return (f"\n\t({head}{body}\n\t\t(stroke\n\t\t\t(width 0.05)"
+            f"\n\t\t\t(type default)\n\t\t)\n\t\t(layer \"Edge.Cuts\")"
+            f"\n\t\t(uuid \"{new_uuid()}\")\n\t)")
+
+
+def outline_polygon(text: str) -> str:
+    """Upstream's rectangle out, OUTLINE in, with R2 on its outer corners."""
+    spans = [(a, b) for head in ("gr_line", "gr_arc")
+             for a, b in top_level_blocks(text, head)
+             if '(layer "Edge.Cuts")' in text[a:b]]
+    if len(spans) != 8:
+        raise SystemExit(f"upstream's outline is {len(spans)} pieces, not 8")
+    at = min(a for a, _ in spans)
+    text = remove_blocks(text, spans)
+
+    n = len(OUTLINE)
     r = CORNER_R
-    c = r * (1 - 2 ** -0.5)          # where a quarter arc's midpoint sits
-    yt, yb = OY - 31.3, OY           # the outline's top and bottom, KiCad y
-    edits = [
-        ("(gr_line\n\t\t(start 68.6 71.1)\n\t\t(end 68.6 43.8)",
-         f"(gr_line\n\t\t(start {x0:g} 71.1)\n\t\t(end {x0:g} 43.8)"),
-        ("(gr_arc\n\t\t(start 68.6 43.8)\n\t\t(mid 69.185786 42.385786)\n\t\t(end 70.6 41.8)",
-         f"(gr_arc\n\t\t(start {x0:g} 43.8)\n\t\t(mid {x0 + c:.6f} {yt + c:.6f})\n\t\t(end {x0 + r:g} 41.8)"),
-        ("(gr_arc\n\t\t(start 70.6 73.1)\n\t\t(mid 69.185786 72.514214)\n\t\t(end 68.6 71.1)",
-         f"(gr_arc\n\t\t(start {x0 + r:g} 73.1)\n\t\t(mid {x0 + c:.6f} {yb - c:.6f})\n\t\t(end {x0:g} 71.1)"),
-        ("(gr_line\n\t\t(start 70.6 41.8)\n\t\t(end 138.9 41.8)",
-         f"(gr_line\n\t\t(start {x0 + r:g} 41.8)\n\t\t(end 138.9 41.8)"),
-        ("(gr_line\n\t\t(start 138.9 73.1)\n\t\t(end 70.6 73.1)",
-         f"(gr_line\n\t\t(start 138.9 73.1)\n\t\t(end {x0 + r:g} 73.1)"),
-    ]
-    for old, new in edits:
-        text = replace_once(text, old, new)
-    return text
+
+    def toward(p, q, d):
+        """The point d along from p to q, on an axis-aligned side."""
+        dx, dy = q[0] - p[0], q[1] - p[1]
+        length = abs(dx) + abs(dy)
+        return p[0] + d * dx / length, p[1] + d * dy / length
+
+    # Each corner: where the side before it ends and the side after begins.
+    ends, starts, arcs = [], [], ""
+    for i, v in enumerate(OUTLINE):
+        if i not in ROUNDED:
+            ends.append(v)
+            starts.append(v)
+            continue
+        t1 = toward(v, OUTLINE[i - 1], r)
+        t2 = toward(v, OUTLINE[(i + 1) % n], r)
+        centre = (t1[0] + t2[0] - v[0], t1[1] + t2[1] - v[1])
+        # The corner is r*sqrt(2) from the centre; the arc's middle, r.
+        mid = (centre[0] + (v[0] - centre[0]) * 2 ** -0.5,
+               centre[1] + (v[1] - centre[1]) * 2 ** -0.5)
+        ends.append(t1)
+        starts.append(t2)
+        arcs += edge("gr_arc", kicad(*t1), kicad(*mid), kicad(*t2))
+    lines = "".join(edge("gr_line", kicad(*starts[i]), kicad(*ends[(i + 1) % n]))
+                    for i in range(n))
+    return text[:at] + lines + arcs + text[at:]
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +285,11 @@ def drop_footprints(text: str) -> tuple[str, list[str]]:
                 or (12.0 < bx < 68.0 and abs(by - RAIL_Y) < 1.0)):
             gone.append(f"{ref} at ({bx:.2f},{by:.2f}), under the socket's pads or the rail")
             spans.append((a, b))
+        # And any in the notch, or within a millimetre of it.
+        elif "StitchingVia" in block and (
+                NOTCH[0] - 1.0 < bx - CUT_X < NOTCH[2] + 1.0 and by > NOTCH[1] - 1.0):
+            gone.append(f"{ref} at ({bx:.2f},{by:.2f}), in the notch")
+            spans.append((a, b))
     return remove_blocks(text, spans), gone
 
 
@@ -235,15 +305,22 @@ def drop_footprints(text: str) -> tuple[str, list[str]]:
 #: The Pi's two 3V3 pins are one rail, and the socket's contact is rated
 #: 3 A against three Pmods' 100 mA each.
 RAIL_Y = 30.35
+#: Where the rail turns down, in the tab frame: 0.83 right of the notch's
+#: side, its track's edge 0.63 from the board edge there, and down to
+#: below the notch's floor, from where move_j11 takes it on to J11.  That
+#: closes the strip's left end, which used to open into the pour round
+#: J11; the strip is still whole, and pin 39, a ground pin with clear pour
+#: on the back to its left, joins it to the rest.
+RAIL_FOOT = (NOTCH[2] + 0.83, 28.0)
 
 
 def rebuild_vdd_rail(text: str) -> str:
     """The 3V3 rail along the top edge, redrawn on the front copper.
 
-    Pin 1 up to the rail, along to the left end and down to the front
-    track that already runs to the power jumper J11.  The old rail's four
-    back segments, the two front stubs that met it at pin 17, and its two
-    vias all go.
+    Pin 1 up to the rail, along to the notch beside pin 40 and down beside
+    it, to RAIL_FOOT, where move_j11's feed to the power jumper J11 starts.
+    The old rail's four back segments, the two front stubs that met it at
+    pin 17, and its two vias all go.
     """
     spans = []
     for a, b in top_level_blocks(text, "segment"):
@@ -268,11 +345,11 @@ def rebuild_vdd_rail(text: str) -> str:
 
     pin1 = (67.28, 27.04)
     rise = RAIL_Y - pin1[1]                        # a 45 degree corner
+    foot = (RAIL_FOOT[0] + CUT_X, RAIL_FOOT[1])
     path = [
         (pin1, (pin1[0] - rise, RAIL_Y)),
-        ((pin1[0] - rise, RAIL_Y), (13.30, RAIL_Y)),
-        ((13.30, RAIL_Y), (12.50, RAIL_Y - 0.80)),
-        ((12.50, RAIL_Y - 0.80), (12.50, 27.90)),
+        ((pin1[0] - rise, RAIL_Y), (foot[0], RAIL_Y)),
+        ((foot[0], RAIL_Y), foot),
     ]
     rail = ""
     for (x0, y0), (x1, y1) in path:
@@ -817,6 +894,189 @@ def library_copy(block: str, name: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# the holes, and what was in their way
+# ---------------------------------------------------------------------------
+
+def hole_uuid(ref: str) -> str:
+    """The schematic symbol's uuid for a hole, which its footprint's path
+    names: the same on every run, so the board and sheet agree."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL,
+                          f"https://github.com/mithro/tinytapeout-demoboard-to-raspi/{ref}"))
+
+
+def mounting_hole_footprint(ref: str, x: float, y: float) -> str:
+    """A placed hole: one unplated 2.75 hole, the 6.2 land as courtyard.
+
+    Like KiCad's own MountingHole_2.7mm_M2.5 but 2.75, the Pi's own hole,
+    and with the land the HAT specification draws round it.  main() writes
+    the library copy from the placed H1, as it does J1's and J2's.
+    """
+    kx, ky = kicad(x, y)
+
+    def prop(name, value, at, layer, hide):
+        return (f'\n\t\t(property "{name}" "{value}"\n\t\t\t(at {at})'
+                f'\n\t\t\t(layer "{layer}")' + ("\n\t\t\t(hide yes)" if hide else "")
+                + f'\n\t\t\t(uuid "{new_uuid()}")\n\t\t\t(effects\n\t\t\t\t(font'
+                '\n\t\t\t\t\t(size 1 1)\n\t\t\t\t\t(thickness 0.15)\n\t\t\t\t)'
+                '\n\t\t\t)\n\t\t)')
+    return (f'\n\t(footprint "{HOLE}"\n\t\t(layer "F.Cu")\n\t\t(uuid "{new_uuid()}")'
+            f"\n\t\t(at {mm(kx)} {mm(ky)})"
+            '\n\t\t(descr "Mounting hole 2.75 mm for M2.5, unplated, no annular ring, '
+            'on a Raspberry Pi\'s MT3 or MT4; the courtyard is the HAT specification\'s '
+            '6.2 mm land, for the standoff")'
+            '\n\t\t(tags "mountinghole M2.5 Raspberry Pi HAT")'
+            + prop("Reference", ref, f"0 {-(HOLE_LAND / 2 + 0.8):g} 0", "F.Fab", False)
+            + prop("Value", "MountingHole", f"0 {HOLE_LAND / 2 + 0.8:g} 0", "F.Fab", True)
+            + prop("Datasheet", "", "0 0 0", "F.Fab", True)
+            + prop("Description", "Mounting Hole without connection", "0 0 0", "F.Fab", True)
+            + f'\n\t\t(path "/{hole_uuid(ref)}")\n\t\t(sheetname "Root")'
+            '\n\t\t(sheetfile "TTDB_2_Raspi.kicad_sch")'
+            "\n\t\t(attr exclude_from_bom)\n\t\t(duplicate_pad_numbers_are_jumpers no)"
+            f"\n\t\t(fp_circle\n\t\t\t(center 0 0)\n\t\t\t(end {HOLE_LAND / 2:g} 0)"
+            "\n\t\t\t(stroke\n\t\t\t\t(width 0.05)\n\t\t\t\t(type solid)\n\t\t\t)"
+            f'\n\t\t\t(fill no)\n\t\t\t(layer "F.CrtYd")\n\t\t\t(uuid "{new_uuid()}")\n\t\t)'
+            f'\n\t\t(pad "" np_thru_hole circle\n\t\t\t(at 0 0)'
+            f"\n\t\t\t(size {HOLE_DRILL:g} {HOLE_DRILL:g})\n\t\t\t(drill {HOLE_DRILL:g})"
+            '\n\t\t\t(layers "*.Cu" "*.Mask")'
+            f'\n\t\t\t(uuid "{new_uuid()}")\n\t\t)\n\t\t(embedded_fonts no)\n\t)')
+
+
+def add_mounting_holes(text: str) -> str:
+    """H1 and H2 on the Pi's MT4 and MT3."""
+    holes = "".join(mounting_hole_footprint(ref, x, y) for ref, (x, y) in HOLES.items())
+    a, _ = top_level_blocks(text, "footprint")[0]
+    return text[:a] + holes + text[a:]
+
+
+def move_footprint(text: str, ref: str, x: float, y: float) -> str:
+    """Put a footprint's origin at a tab-frame point, rotation kept."""
+    for a, b in top_level_blocks(text, "footprint"):
+        block = text[a:b]
+        if reference_of(block) != ref:
+            continue
+        kx, ky = kicad(x, y)
+        block = re.sub(r"\n\t\t\(at [-\d.]+ [-\d.]+((?: [-\d.]+)?)\)",
+                       lambda m: f"\n\t\t(at {mm(kx)} {mm(ky)}{m.group(1)})",
+                       block, count=1)
+        return text[:a] + block + text[b:]
+    raise SystemExit(f"no {ref} to move")
+
+
+def shift_graphic(text: str, anchor: str, dx: float, dy: float) -> str:
+    """Move the one top-level graphic that starts with anchor, in KiCad mm."""
+    i = text.find(anchor)
+    if i < 0 or text.count(anchor) != 1:
+        raise SystemExit(f"expected exactly one {anchor!r}")
+    j = block_end(text, i)
+
+    def shift(m):
+        return f"({m.group(1)} {mm(float(m.group(2)) + dx)} {mm(float(m.group(3)) + dy)}"
+    block = re.sub(r"\((start|end|at) ([-\d.]+) ([-\d.]+)", shift, text[i:j])
+    return text[:i] + block + text[j:]
+
+
+#: J11, the power jumper, sat at (2.8, 19.96), its pin 2 in H1's land.
+#: Above J5 there is 5.1 mm between J5's courtyard and H1's land, and J11's
+#: courtyard is 6.2 tall; right of J5, J8.  So it goes left of J5, onto the
+#: body that the old 10 mm cut took away, the same way up: pin 1 at
+#: (-4.0, 17.5), its courtyard 0.3 clear of J5's and 0.16 below the step.
+J11_AT = (-4.0, 17.5)
+#: Where it was, pin 1 and pin 2; and J5's pin 6, +3V3, that pin 1 feeds.
+J11_WAS = {1: (2.8, 19.96), 2: (2.8, 22.5)}
+J5_3V3 = (1.39, 15.56)
+#: The 3V3 feed's way down from the rail's foot: between H1 and the
+#: socket's last pins at x' 7.3, and along under the step's corner at
+#: y' 21.22, above the /P1_4 track that climbs to pin 37.
+J11_FEED = (7.3, 21.22)
+#: Its silk: "3v3" by pin 1, and "PWR" in a bracket on the other side.
+J11_SILK = ['(gr_text "3v3"\n\t\t(at 80.3 52.5 90)',
+            '(gr_text "PWR"\n\t\t(at 84.5 53.7 90)',
+            "(gr_line\n\t\t(start 79.8 54.3)\n\t\t(end 79.8 52.9)",
+            "(gr_line\n\t\t(start 83.8 49.3)\n\t\t(end 83.8 50.3)",
+            "(gr_line\n\t\t(start 83.8 53.7)\n\t\t(end 83.8 54.5)",
+            "(gr_line\n\t\t(start 84.85 49.3)\n\t\t(end 82.95 49.3)",
+            "(gr_line\n\t\t(start 84.85 54.5)\n\t\t(end 82.95 54.5)"]
+
+
+def _segments(text: str):
+    """(start, end, span, net, layer) of every segment, in the tab frame."""
+    out = []
+    for a, b in top_level_blocks(text, "segment"):
+        blk = text[a:b]
+        s, e = [(float(x) - TX, OY - float(y)) for x, y in
+                re.findall(r"\((?:start|end) ([-\d.]+) ([-\d.]+)\)", blk)]
+        out.append((s, e, (a, b), re.search(r'\(net "([^"]*)"\)', blk)[1],
+                    re.search(r'\(layer "([^"]*)"\)', blk)[1]))
+    return out
+
+
+def _track(points, net: str) -> str:
+    """Straight 0.4 front-copper segments through points, tab frame."""
+    out = ""
+    for p, q in zip(points, points[1:]):
+        (x0, y0), (x1, y1) = kicad(*p), kicad(*q)
+        out += (f"\n\t(segment\n\t\t(start {mm(x0)} {mm(y0)})\n\t\t(end {mm(x1)} {mm(y1)})"
+                f'\n\t\t(width 0.4)\n\t\t(layer "F.Cu")\n\t\t(net "{net}")'
+                f'\n\t\t(uuid "{new_uuid()}")\n\t)')
+    return out
+
+
+def move_j11(text: str) -> str:
+    """J11 out of H1's land, with its silk, and its two feeds redrawn.
+
+    Upstream's feeds go: the VDD one, the Pi's 3V3, ran from pin 2 up the
+    left edge to the old rail's end; the +3V3 one, the Pmods', from pin 1
+    down to J5's pin 6.  Each is followed from the old pin along its
+    segments to where it meets a pad or ends.  The new ones: from the
+    rail's foot down between H1 and the socket's last pins, along under
+    the step's corner and into pin 2; from pin 1 at 45 degrees to the
+    height of J5's pin and straight into it.  Clearances: 0.25 to the
+    /P1_4 track it passes over, 0.36 to pin 39, 0.49 to the stitching vias
+    beside H1, 0.58 under the step's corner.
+    """
+    def at(p, q):
+        return abs(p[0] - q[0]) < 0.01 and abs(p[1] - q[1]) < 0.01
+
+    x, y = J11_AT
+    gone = []
+    for pin, net in ((1, "+3V3"), (2, "VDD")):
+        here = J11_WAS[pin]
+        while not at(here, J5_3V3):
+            hits = [s for s in _segments(text) if s[3] == net and s[4] == "F.Cu"
+                    and (at(s[0], here) or at(s[1], here))]
+            if len(hits) != 1:
+                break
+            s, e, span, _, _ = hits[0]
+            gone.append((net, s, e))
+            text = remove_blocks(text, [span])
+            here = e if at(s, here) else s
+    if len(gone) != 5:
+        raise SystemExit(f"J11's feeds were {gone}, not the 2 + 3 segments expected")
+
+    fx, fy = J11_FEED
+    drop = fy - (y + 2.54)                          # pin 2 is above pin 1
+    vdd = [RAIL_FOOT, (fx, RAIL_FOOT[1] - (RAIL_FOOT[0] - fx)), (fx, fy),
+           (x + drop, fy), (x, y + 2.54)]
+    v3 = [(x, y), (x + (y - J5_3V3[1]), J5_3V3[1]), J5_3V3]
+    a, _ = top_level_blocks(text, "segment")[0]
+    text = text[:a] + _track(vdd, "VDD") + _track(v3, "+3V3") + text[a:]
+
+    dx, dy = x - J11_WAS[1][0], -(y - J11_WAS[1][1])    # KiCad's y runs down
+    for anchor in J11_SILK:
+        text = shift_graphic(text, anchor, dx, dy)
+    return move_footprint(text, "J11", x, y)
+
+
+#: FID2 sat at (60.8, 24.5), its copper 0.005 from H2's hole.  Below H2's
+#: land, right of J7 and clear of the "For use with" line's silk.
+FID2_AT = (63.0, 19.5)
+
+
+def move_fiducial(text: str) -> str:
+    return move_footprint(text, "FID2", *FID2_AT)
+
+
+# ---------------------------------------------------------------------------
 # words
 # ---------------------------------------------------------------------------
 
@@ -830,7 +1090,7 @@ def reword(text: str) -> str:
         ('(comment 1 "(C) 2024 Pat Deegan")',
          '(comment 1 "(C) 2024 Pat Deegan")\n\t\t(comment 2 "Direct-on-GPIO '
          'variant, 2026, Tim Ansell: J1 an SMT socket underneath, J2-J4 right '
-         'angle, 10 mm shorter")'),
+         'angle, the Pi\'s length; H1/H2 on the Pi\'s MT4/MT3, M2.5")'),
     ]
     for old, new in edits:
         text = replace_once(text, old, new)
@@ -919,7 +1179,75 @@ def edit_schematic(text: str) -> str:
         ('(rev "1.0")\n\t\t(company', '(date "2026-09-29")\n\t\t(rev "2.0")\n\t\t(company'),
     ]:
         text = replace_once(text, old, new)
+    text = add_hole_symbols(text)
     return disconnect_pin17(text)
+
+
+def _sch_property(name: str, value: str, at: str, depth: int, hide: bool,
+                  justify: str = "") -> str:
+    tab = "\n" + "\t" * depth
+    return (f'{tab}(property "{name}" "{value}"{tab}\t(at {at})'
+            f"{tab}\t(show_name no){tab}\t(do_not_autoplace no)"
+            + (f"{tab}\t(hide yes)" if hide else "")
+            + f"{tab}\t(effects{tab}\t\t(font{tab}\t\t\t(size 1.27 1.27){tab}\t\t)"
+            + (f"{tab}\t\t(justify {justify})" if justify else "")
+            + f"{tab}\t){tab})")
+
+
+def mounting_hole_symbol() -> str:
+    """KiCad 10's Mechanical:MountingHole, as a schematic's lib_symbols
+    carries it."""
+    props = "".join(_sch_property(n, v, at, 3, hide) for n, v, at, hide in (
+        ("Reference", "H", "0 5.08 0", False),
+        ("Value", "MountingHole", "0 3.175 0", False),
+        ("Footprint", "", "0 0 0", True),
+        ("Datasheet", "", "0 0 0", True),
+        ("Description", "Mounting Hole without connection", "0 0 0", True),
+        ("ki_keywords", "mounting hole", "0 0 0", True),
+        ("ki_fp_filters", "MountingHole*", "0 0 0", True)))
+    return ('\n\t\t(symbol "Mechanical:MountingHole"\n\t\t\t(pin_names'
+            "\n\t\t\t\t(offset 1.016)\n\t\t\t)\n\t\t\t(exclude_from_sim no)"
+            "\n\t\t\t(in_bom no)\n\t\t\t(on_board yes)\n\t\t\t(in_pos_files yes)"
+            "\n\t\t\t(duplicate_pin_numbers_are_jumpers no)" + props
+            + '\n\t\t\t(symbol "MountingHole_0_1"\n\t\t\t\t(circle'
+            "\n\t\t\t\t\t(center 0 0)\n\t\t\t\t\t(radius 1.27)\n\t\t\t\t\t(stroke"
+            "\n\t\t\t\t\t\t(width 1.27)\n\t\t\t\t\t\t(type default)\n\t\t\t\t\t)"
+            "\n\t\t\t\t\t(fill\n\t\t\t\t\t\t(type none)\n\t\t\t\t\t)\n\t\t\t\t)"
+            "\n\t\t\t)\n\t\t\t(embedded_fonts no)\n\t\t)")
+
+
+#: Where H1 and H2 go on the sheet, from the Raspberry Pi symbol's origin
+#: (SYMBOL_AT): right of its pin labels, below the photograph, one above
+#: the other.
+HOLE_SHEET_OFFSET = {"H1": (49.53, 17.78), "H2": (49.53, 25.4)}
+
+
+def add_hole_symbols(text: str) -> str:
+    """H1 and H2 on the sheet, not in the BOM, footprint the board's."""
+    i = text.index('\n\t\t(symbol "Mechanical:Fiducial"')
+    j = block_end(text, i + 3)
+    text = text[:j] + mounting_hole_symbol() + text[j:]
+    root = re.search(r'\A\(kicad_sch(?:.|\n)*?\n\t\(uuid "([^"]+)"\)', text)[1]
+    out = ""
+    for ref, (dx, dy) in HOLE_SHEET_OFFSET.items():
+        x, y = round(SYMBOL_AT[0] + dx, 2), round(SYMBOL_AT[1] + dy, 2)
+        at = f"{x:g} {y:g} 0"
+        out += ('\n\t(symbol\n\t\t(lib_id "Mechanical:MountingHole")'
+                f"\n\t\t(at {at})\n\t\t(unit 1)\n\t\t(body_style 1)"
+                "\n\t\t(exclude_from_sim no)\n\t\t(in_bom no)\n\t\t(on_board yes)"
+                "\n\t\t(in_pos_files yes)\n\t\t(dnp no)\n\t\t(fields_autoplaced yes)"
+                f'\n\t\t(uuid "{hole_uuid(ref)}")'
+                + _sch_property("Reference", ref, f"{x + 2.54:g} {y - 1.27:g} 0", 2, False, "left")
+                + _sch_property("Value", "MountingHole", f"{x + 2.54:g} {y + 1.27:g} 0", 2, False, "left")
+                + _sch_property("Footprint", HOLE, at, 2, True)
+                + _sch_property("Datasheet", "", at, 2, True)
+                + _sch_property("Description", "Mounting Hole without connection", at, 2, True)
+                + '\n\t\t(instances\n\t\t\t(project "TTDB_2_Raspi"'
+                f'\n\t\t\t\t(path "/{root}"\n\t\t\t\t\t(reference "{ref}")'
+                "\n\t\t\t\t\t(unit 1)\n\t\t\t\t)\n\t\t\t)\n\t\t)\n\t)")
+    k = text.index("\n\t(symbol\n\t\t(lib_id")
+    print(f"schematic: {', '.join(HOLE_SHEET_OFFSET)} added")
+    return text[:k] + out + text[k:]
 
 
 #: The Raspberry Pi symbol draws its two 3V3 pins on one point, so that one
@@ -967,7 +1295,7 @@ def main() -> None:
     pcb = PCB.read_text()
     if SOCKET in pcb:
         raise SystemExit("already the direct variant")
-    pcb = cut_outline(pcb)
+    pcb = outline_polygon(pcb)
     pcb, parts = drop_footprints(pcb)
     print("parts removed:\n  " + "\n  ".join(parts))
     pcb, silk = drop_graphics(pcb)
@@ -978,6 +1306,10 @@ def main() -> None:
     print(f"VDD rail: redrawn on the front at y = {RAIL_Y}")
     pcb = ground_stubs(pcb)
     pcb = header_links(pcb)
+    pcb = move_j11(pcb)
+    pcb = move_fiducial(pcb)
+    pcb = add_mounting_holes(pcb)
+    print(f"J11 to {J11_AT}, FID2 to {FID2_AT}; holes at {HOLES}")
     pcb = strip_zone_fills(pcb)
     pcb = swap_footprints(pcb)
     pcb = release_pin17(pcb)
@@ -994,6 +1326,9 @@ def main() -> None:
         elif ref == "J2":
             (LIB / (PLUG.split(":")[1] + ".kicad_mod")).write_text(
                 library_copy(block, PLUG))
+        elif ref == "H1":
+            (LIB / (HOLE.split(":")[1] + ".kicad_mod")).write_text(
+                library_copy(block, HOLE))
 
     SCH.write_text(edit_schematic(SCH.read_text()))
     print("done")
