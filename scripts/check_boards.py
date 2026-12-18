@@ -10,11 +10,17 @@ footprint can mirror pad 2 to the wrong side of pad 1 and still look right
 from above), the plugs' twelve pads each on the Pmod pad field, the two
 holes on the Pi's MT4 and MT3, nothing else on the board, every socket and
 hole pad 0.5 mm in from the edge, the socket's body on the board and every
-courtyard within the board's extent, the committed board equal to a fresh one, and the project's design rules
-equal to the upstream project's.
+courtyard within the board's extent, the title block, the stack and the
+silk line, the committed board and project byte for byte equal to fresh
+ones, the project's design rules equal to the upstream project's, and
+KiCad's DRC report free of errors.  With --images, the side-on render
+shows the plugs under the THT board and on top of the SMT one.
 
 Run: scripts/kicad10.sh boards-verify
  or: uv run --no-project python scripts/check_boards.py tmp/boards
+     (after scripts/kicad10.sh boards-check, which writes the DRC reports)
+ or: uv run --no-project --with pillow python scripts/check_boards.py tmp/boards --images
+     (after scripts/kicad10.sh boards-images too)
 """
 
 from __future__ import annotations
@@ -70,6 +76,27 @@ BODY_LAYER = {"J1": "B.Fab"}
 #: On SMT the socket body ends at x' 7.25 against the notch wall at 7.15;
 #: a footprint whose body grows into the notch must fail here.
 NOTCH_WALL = {"smt": 7.15}
+#: The title block both boards carry, beside their own title.
+TITLE_BLOCK = {"rev": "v0", "date": "2026-12-19", "company": "mithro/tinytapeout-demoboard-to-raspi"}
+THICKNESS = 1.6
+#: The silk line's height and its centre, tab frame.
+SILK_SIZE, SILK_AT = 1.5, (30.0, 15.0)
+#: Where scripts/kicad10.sh boards-check and boards-images write.
+DRC_REPORT = "tmp/drc-{key}.txt"
+#: The severities kicad-cli writes after a violation.
+DRC_SEVERITIES = ("error", "warning", "info", "exclusion", "ignore")
+SIDE_RENDER = "images/raspmod-{key}-side.png"
+#: Which side of the board the plugs are on, as the side-on render shows it.
+PLUGS_UNDER = {"tht": True, "smt": False}
+#: Stretches of x' where the side-on view sees a plug's body and not the
+#: socket's: J2's body (x' 0.17 up) before the socket's (7.75 up), and
+#: J4's (to 61.13) past the socket's (to 58.55), 0.3 in from each end.
+PLUG_ONLY = ((0.47, 7.45), (58.85, 60.83))
+#: A plug's or socket's plastic in the render: every channel darker than
+#: this; the gold pins, even shaded, and the background are brighter.
+PLASTIC = 50
+#: How tall a plug's body must show, mm; a 2x6 right-angle header's is 5.08.
+PLUG_BODY = 4.0
 COPPER = re.compile(r'^[FB]\.Cu$|^In\d+\.Cu$|^\*\.Cu$')
 
 
@@ -472,20 +499,41 @@ def test_edge_clearance(board, key):
     closest[key] = best
 
 
-def strip_uuids(text: str) -> list[str]:
-    return [line for line in text.splitlines() if not re.match(r'^\s*\(uuid "', line)]
+def test_header(board, key):
+    """The title block, a 1.6 two-layer stack, and the one silk line's size
+    and place: what a fab and a reader see first."""
+    tb = child(board, "title_block")
+    want = dict(TITLE_BLOCK, title=EXPECT[key]["silk"])
+    got = {k: (child(tb, k) or [None, None])[1] for k in want} if tb else {}
+    if got != want:
+        raise SystemExit(f"{key}: the title block is {got}, not {want}")
+    thickness = nums(child(child(board, "general") or [], "thickness"))
+    if thickness != [THICKNESS]:
+        raise SystemExit(f"{key}: the board is {thickness} thick, not {THICKNESS}")
+    copper = [entry[1] for entry in child(board, "layers")[1:] if COPPER.match(entry[1])]
+    if copper != ["F.Cu", "B.Cu"]:
+        raise SystemExit(f"{key}: the copper layers are {copper}, not F.Cu and B.Cu")
+    text = children(board, "gr_text")[0]
+    size = nums(child(child(child(text, "effects"), "font"), "size"))
+    centre = tab(*nums(child(text, "at"))[:2])
+    if size != [SILK_SIZE, SILK_SIZE] or not close(centre, SILK_AT):
+        raise SystemExit(f"{key}: the silk text is {size} at {_k(centre)}, "
+                         f"not {SILK_SIZE} at {SILK_AT}")
 
 
 def test_regenerated(board_dir: Path, regen_dir: Path, key: str):
-    name = f"raspmod-{key}.kicad_pcb"
-    committed, fresh = board_dir / name, regen_dir / name
-    if not fresh.exists():
-        raise SystemExit(f"{fresh} not found: run scripts/kicad10.sh boards {regen_dir.parent}")
-    a, b = strip_uuids(committed.read_text()), strip_uuids(fresh.read_text())
-    if a != b:
-        diff = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
-        raise SystemExit(f"{key}: {committed} differs from {fresh} at line {diff + 1} "
-                         f"(uuid lines aside): regenerate it")
+    """The committed board and project are, byte for byte, what the
+    generator writes now: its uuids are seeded, so nothing may differ."""
+    for name in (f"raspmod-{key}.kicad_pcb", f"raspmod-{key}.kicad_pro"):
+        committed, fresh = board_dir / name, regen_dir / name
+        if not fresh.exists():
+            raise SystemExit(f"{fresh} not found: run scripts/kicad10.sh boards {regen_dir.parent}")
+        a, b = committed.read_bytes(), fresh.read_bytes()
+        if a != b:
+            at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+            line = a.count(10, 0, at) + 1          # 10 is a newline's byte
+            raise SystemExit(f"{key}: {committed} differs from {fresh} at line {line}: "
+                             "regenerate it")
 
 
 def test_project(board_dir: Path, key: str):
@@ -497,6 +545,96 @@ def test_project(board_dir: Path, key: str):
     want = json.loads((ROOT / "TTDB_2_Raspi.kicad_pro").read_text())["board"]["design_settings"]["rules"]
     if rules != want:
         raise SystemExit(f"{key}: {pro}'s design rules are not TTDB_2_Raspi.kicad_pro's")
+
+
+def require_fresh(path: Path, board: Path, how: str) -> None:
+    """A report or render made from this board, not from an older one."""
+    if not path.exists():
+        raise SystemExit(f"{path.relative_to(ROOT)} not found: run scripts/kicad10.sh {how}")
+    if path.stat().st_mtime < board.stat().st_mtime:
+        raise SystemExit(f"{path.relative_to(ROOT)} is older than {board.relative_to(ROOT)}: "
+                         f"run scripts/kicad10.sh {how}")
+
+
+def test_drc(report: Path, key: str):
+    """KiCad's DRC on the board found no error; warnings may stand.
+
+    kicad-cli writes each violation as a "[rule]: what" line and then the
+    rule that set its severity, ending "; error" or "; warning"; a line it
+    does not end that way means the format moved and is a failure, not a
+    pass."""
+    lines = report.read_text().splitlines()
+    if not lines or not lines[0].startswith("** Drc report for"):
+        raise SystemExit(f"{key}: {report} is not a KiCad DRC report")
+    errors = []
+    for head, severity in zip(lines, lines[1:]):
+        if not re.match(r'^\[\w+\]: ', head):
+            continue
+        level = re.search(r'; (\w+)$', severity)
+        if not level or level[1] not in DRC_SEVERITIES:
+            raise SystemExit(f"{key}: {report} gives {head!r} the severity {severity.strip()!r}")
+        if level[1] == "error":
+            errors.append(head)
+    if errors:
+        raise SystemExit(f"{key}: DRC reports {len(errors)} error(s), the first {errors[0]!r}; "
+                         f"see {report.relative_to(ROOT)}")
+    for count in ("unconnected pads", "Footprint errors"):
+        if f"** Found 0 {count} **" not in lines:
+            raise SystemExit(f"{key}: DRC reports {count}; see {report.relative_to(ROOT)}")
+
+
+def test_render(png: Path, key: str) -> str:
+    """The side-on render, looking along the header from the plug edge,
+    shows the plugs' plastic on their side of the board and none on the
+    other: under the THT board, on top of the SMT one.
+
+    The board is found in the image, not assumed: the background is a
+    vertical gradient, so a pixel is the background when it is close to
+    the left-most pixel of its row; seen edge-on the board is the widest
+    thing there, so its rows are those with the most other pixels, and
+    their ends are x' -19.35 and 65.65 (the render is orthographic).  The
+    pins' tails come through the board to the other side, so only dark
+    plastic counts, and only in the columns where a plug's body is not
+    behind or in front of the socket's."""
+    from PIL import Image                    # only with --images
+
+    img = Image.open(png).convert("RGB")
+    w, h = img.size
+    px = img.load()
+    width = []
+    for y in range(h):
+        bg = px[0, y]
+        width.append(sum(max(abs(a - b) for a, b in zip(px[x, y], bg)) > 30 for x in range(w)))
+    widest = max(width)
+    band = [y for y in range(h) if width[y] >= 0.98 * widest]
+    if not widest or band != list(range(band[0], band[-1] + 1)):
+        raise SystemExit(f"{key}: {png.relative_to(ROOT)} shows no board edge-on")
+    y = band[0]
+    bg = px[0, y]
+    cols = [x for x in range(w) if max(abs(a - b) for a, b in zip(px[x, y], bg)) > 30]
+    xs = [v[0] for v in EXPECT[key]["outline"]]
+    scale = (cols[-1] - cols[0]) / (max(xs) - min(xs))          # pixels per mm
+
+    def column(xp):
+        return round(cols[0] + (xp - min(xs)) * scale)
+
+    def plastic_rows(rows):
+        return [y for y in rows
+                if any(max(px[x, y]) < PLASTIC for a, b in PLUG_ONLY
+                       for x in range(column(a), column(b) + 1))]
+    # Two pixels clear of the board's own edge rows, which are dark too.
+    below = plastic_rows(range(band[-1] + 3, h))
+    above = plastic_rows(range(0, band[0] - 2))
+    near, far = (below, above) if PLUGS_UNDER[key] else (above, below)
+    side = "under" if PLUGS_UNDER[key] else "on top of"
+    if len(near) < PLUG_BODY * scale:
+        raise SystemExit(f"{key}: {png.relative_to(ROOT)} shows {len(near) / scale:.1f} mm of plug "
+                         f"{side} the board (edge rows {band[0]}..{band[-1]}), under {PLUG_BODY}")
+    if far:
+        raise SystemExit(f"{key}: {png.relative_to(ROOT)} shows plastic on the other side of the "
+                         f"board too, {len(far) / scale:.1f} mm of it")
+    return (f"plugs {side} the board in the side render, {len(near) / scale:.1f} mm of plastic "
+            f"beyond its edge rows {band[0]}..{band[-1]}, none on the other side")
 
 
 def check(board_dir: Path, regenerated_dir: Path) -> None:
@@ -512,17 +650,29 @@ def check(board_dir: Path, regenerated_dir: Path) -> None:
     test_holes(board, key)
     test_nothing_else(board, key)
     test_edge_clearance(board, key)
+    test_header(board, key)
     test_regenerated(board_dir, regenerated_dir, key)
     test_project(board_dir, key)
+    report = ROOT / DRC_REPORT.format(key=key)
+    require_fresh(report, pcb, "boards-check")
+    test_drc(report, key)
 
 
 def main(argv: list[str]) -> None:
-    if len(argv) != 2:
-        raise SystemExit(f"usage: {argv[0]} REGENERATED_DIR")
-    regen = Path(argv[1])
+    args = argv[1:]
+    images = "--images" in args
+    if images:
+        args.remove("--images")
+    if len(args) != 1:
+        raise SystemExit(f"usage: {argv[0]} REGENERATED_DIR [--images]")
+    regen = Path(args[0])
     for key in EXPECT:
         check(ROOT / "boards" / key, regen / key)
         print(f"{key}: ok, socket and hole pads at least {closest[key]:.2f} from the edge")
+        if images:
+            png = ROOT / SIDE_RENDER.format(key=key)
+            require_fresh(png, ROOT / "boards" / key / f"raspmod-{key}.kicad_pcb", "boards-images")
+            print(f"{key}: {test_render(png, key)}")
     print(", ".join(EXPECT) + ": ok")
 
 

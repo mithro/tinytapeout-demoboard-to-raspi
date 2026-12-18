@@ -14,8 +14,13 @@
 #   scripts/kicad10.sh boards [DIR]   the bare THT and SMT boards, from
 #                                     scripts/make_boards.py, into DIR
 #                                     (default boards/)
-#   scripts/kicad10.sh boards-verify  regenerate them into tmp/boards and
-#                                     prove them with scripts/check_boards.py
+#   scripts/kicad10.sh boards-check   DRC on both, reports into
+#                                     tmp/drc-{tht,smt}.txt
+#   scripts/kicad10.sh boards-images  their 3D renders, top, bottom, iso
+#                                     and side-on, into images/
+#   scripts/kicad10.sh boards-verify  regenerate them into tmp/boards, DRC
+#                                     the committed ones, and prove them
+#                                     with scripts/check_boards.py
 #   scripts/kicad10.sh py <script>    a script under KiCad's Python
 #   scripts/kicad10.sh -- <args...>   any kicad-cli invocation
 #
@@ -28,6 +33,14 @@ IMAGE=kicad/kicad:10.0-full
 run() {
     docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD":/work \
         -w /work "$IMAGE" "$@"
+}
+#: The two bare boards, by their directories under boards/.
+BOARDS="tht smt"
+boards_drc() {
+    for key in $BOARDS; do
+      run kicad-cli pcb drc --severity-all -o "tmp/drc-$key.txt" \
+          "boards/$key/raspmod-$key.kicad_pcb"
+    done
 }
 mkdir -p tmp images
 case "${1:-}" in
@@ -67,8 +80,30 @@ case "${1:-}" in
   boards)
     run python3 scripts/make_boards.py --out "${2:-boards}"
     ;;
+  boards-check)
+    boards_drc
+    ;;
+  boards-images)
+    # Side-on is looking along the header, plug edge nearest: it shows
+    # which side of the board the plugs are on.
+    for key in $BOARDS; do
+      pcb="boards/$key/raspmod-$key.kicad_pcb"
+      for view in top bottom iso side; do
+        case $view in
+          top|bottom) how="--side $view" ;;
+          iso) how="--rotate -35,0,30 --perspective" ;;
+          side) how="--rotate -90,0,0" ;;
+        esac
+        # $how is word-split on purpose: it is two or three flags.
+        # shellcheck disable=SC2086
+        run kicad-cli pcb render $how -w 1600 -h 900 --quality high \
+            --floor --background opaque -o "images/raspmod-$key-$view.png" "$pcb"
+      done
+    done
+    ;;
   boards-verify)
     run python3 scripts/make_boards.py --out tmp/boards
+    boards_drc
     # The checker is the host's Python, not KiCad's: uv is not in the image.
     uv run --no-project python scripts/check_boards.py tmp/boards
     ;;
@@ -81,7 +116,7 @@ case "${1:-}" in
     run kicad-cli "$@"
     ;;
   *)
-    sed -n 2,21p "$0"
+    sed -n 2,26p "$0"
     exit 2
     ;;
 esac
