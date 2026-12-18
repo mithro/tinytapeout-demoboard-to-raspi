@@ -185,7 +185,7 @@ edge, in mm; KiCad's own coordinates are x = 78.6 + x', y = 73.1 - y'.
 Every corner is rounded, outer and inner: R2.0 on the board's own corners,
 R1.0 on the notch's outer corner, and R1.0 on every inside corner (the
 notch's and where the tab meets the body). The shortest straight between
-two rounds is 0.3, on each of the notch's 2.3 mm sides. Checked on 2026-12-19
+two rounds is 0.3, on the notch's 2.3 mm side (its wall at x' 7.15). Checked on 2026-12-19
 against the fabs' own pages:
 
 | | JLCPCB | NextPCB standard (Rev0) | These boards |
