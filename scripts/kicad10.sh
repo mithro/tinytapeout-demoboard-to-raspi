@@ -11,6 +11,11 @@
 #                                     KiCad's Python (scripts/refill.py)
 #   scripts/kicad10.sh verify         scripts/check_direct.py, pad for pad
 #                                     against upstream's board
+#   scripts/kicad10.sh boards [DIR]   the bare THT and SMT boards, from
+#                                     scripts/make_boards.py, into DIR
+#                                     (default boards/)
+#   scripts/kicad10.sh boards-verify  regenerate them into tmp/boards and
+#                                     prove them with scripts/check_boards.py
 #   scripts/kicad10.sh py <script>    a script under KiCad's Python
 #   scripts/kicad10.sh -- <args...>   any kicad-cli invocation
 #
@@ -59,6 +64,14 @@ case "${1:-}" in
     run python3 scripts/check_direct.py "${2:-tmp/upstream.kicad_pcb}" \
         TTDB_2_Raspi.kicad_pcb
     ;;
+  boards)
+    run python3 scripts/make_boards.py --out "${2:-boards}"
+    ;;
+  boards-verify)
+    run python3 scripts/make_boards.py --out tmp/boards
+    # The checker is the host's Python, not KiCad's: uv is not in the image.
+    uv run --no-project python scripts/check_boards.py tmp/boards
+    ;;
   py)
     shift
     run python3 "$@"
@@ -68,7 +81,7 @@ case "${1:-}" in
     run kicad-cli "$@"
     ;;
   *)
-    sed -n 2,16p "$0"
+    sed -n 2,21p "$0"
     exit 2
     ;;
 esac
