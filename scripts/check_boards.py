@@ -266,3 +266,241 @@ def edge_distance(chain, a, b=None) -> float:
     b = a if b is None else b
     return min(segment_distance(a, b, p, q) for p, q in zip(chain, chain[1:] + chain[:1]))
 
+
+# ---------------------------------------------------------------------------
+# the tests
+# ---------------------------------------------------------------------------
+
+def test_outline(board, key):
+    """Each corner's arc tangent to its two sides, at its radius, the right
+    way round, and a straight line between consecutive corners' arcs."""
+    want = EXPECT[key]["outline"]
+    lines, arcs = edges(board)
+    n = len(want)
+    if len(lines) != n or len(arcs) != n:
+        raise SystemExit(f"{key}: Edge.Cuts has {len(lines)} lines and {len(arcs)} arcs, not {n} and {n}")
+    tangents = []
+    for i, (vx, vy, r) in enumerate(want):
+        v = (vx, vy)
+        ends = []
+        for j in (i - 1, (i + 1) % n):
+            q = want[j][:2]
+            length = math.dist(v, q)
+            ends.append((vx + r * (q[0] - vx) / length, vy + r * (q[1] - vy) / length))
+        tangents.append(ends)
+    chamfered = [p for t1, t2 in tangents for p in (t1, t2)]
+    for i, (vx, vy, r) in enumerate(want):
+        t1, t2 = tangents[i]
+        arc = next((a for a in arcs if (close(a[0], t1) and close(a[2], t2))
+                    or (close(a[0], t2) and close(a[2], t1))), None)
+        if arc is None:
+            raise SystemExit(f"{key}: no arc from {t1} to {t2} at corner ({vx}, {vy})")
+        c, radius = circle_through(*arc)
+        if abs(radius - r) > TOL:
+            raise SystemExit(f"{key}: corner ({vx}, {vy}) has radius {radius:.3f}, not {r}")
+        for t, side_end in ((t1, want[i - 1][:2]), (t2, want[(i + 1) % n][:2])):
+            dx, dy = side_end[0] - vx, side_end[1] - vy
+            along = ((c[0] - t[0]) * dx + (c[1] - t[1]) * dy) / math.hypot(dx, dy)
+            if abs(along) > TOL:
+                raise SystemExit(f"{key}: the arc at ({vx}, {vy}) is not tangent to the side to {side_end}")
+        (px, py), (nx, ny) = want[i - 1][:2], want[(i + 1) % n][:2]
+        convex = (vx - px) * (ny - vy) - (vy - py) * (nx - vx) > 0
+        out = not inside(chamfered, arc[1])
+        if out != convex:
+            raise SystemExit(f"{key}: the arc at ({vx}, {vy}) bends the wrong way "
+                             f"(mid-point {arc[1][0]:.3f}, {arc[1][1]:.3f})")
+        a, b = t2, tangents[(i + 1) % n][0]
+        if not any((close(p, a) and close(q, b)) or (close(p, b) and close(q, a)) for p, q in lines):
+            raise SystemExit(f"{key}: no edge line from {a} to {b}")
+
+
+def _k(p):
+    return (round(p[0], 2), round(p[1], 2))
+
+
+def test_socket(board, key):
+    lib, side = EXPECT[key]["socket"]
+    fp = footprints(board).get("J1")
+    if fp is None or fp.lib != lib or fp.layer != side:
+        raise SystemExit(f"{key}: J1 is {fp and (fp.lib, fp.layer)}, not {(lib, side)}")
+    for number, want in SOCKET_PADS.items():
+        holes = [fp.pad_centre(p) for p in fp.pads() if p[1] == number and p[2] == "thru_hole"]
+        if len(holes) != 1 or not close(holes[0], want):
+            raise SystemExit(f"{key}: J1 pad {number} is at {holes}, not {want}")
+
+
+def test_plugs(board, key):
+    lib, side = EXPECT[key]["plug"]
+    fps = footprints(board)
+    for ref, field in PLUG_FIELDS.items():
+        fp = fps.get(ref)
+        if fp is None or fp.lib != lib or fp.layer != side:
+            raise SystemExit(f"{key}: {ref} is {fp and (fp.lib, fp.layer)}, not {(lib, side)}")
+        # A model the image cannot resolve renders as bare pads.
+        models = [m[1] for m in children(fp.node, "model")]
+        if not models or not all(m.startswith("${KICAD10_3DMODEL_DIR}/") and m.endswith(".step")
+                                 for m in models):
+            raise SystemExit(f"{key}: {ref}'s 3D model is {models}, not a KiCad 10 STEP")
+        got = sorted(fp.pad_centre(p) for p in fp.pads())
+        want = sorted(field)
+        if len(got) != 12 or not all(close(g, w) for g, w in zip(got, want)):
+            raise SystemExit(f"{key}: {ref}'s pads are at {[_k(g) for g in got]}, not {want}")
+
+
+def test_holes(board, key):
+    fps = footprints(board)
+    for ref, want in HOLES.items():
+        fp = fps.get(ref)
+        if fp is None or fp.lib != HOLE:
+            raise SystemExit(f"{key}: {ref} is {fp and fp.lib}, not {HOLE}")
+        pads = fp.pads()
+        drills = [nums(child(p, "drill"))[0] for p in pads]
+        if len(pads) != 1 or not close(fp.pad_centre(pads[0]), want) or drills != [HOLE_DRILL]:
+            raise SystemExit(f"{key}: {ref}'s hole is {[fp.pad_centre(p) for p in pads]} "
+                             f"drill {drills}, not {want} drill {HOLE_DRILL}")
+
+
+def test_nothing_else(board, key):
+    refs = set(footprints(board))
+    if refs != {"J1", "J2", "J3", "J4", "H1", "H2"}:
+        raise SystemExit(f"{key}: the footprints are {sorted(refs)}")
+    for head in ("segment", "arc", "via", "zone"):
+        if children(board, head):
+            raise SystemExit(f"{key}: the board has {len(children(board, head))} {head}(s)")
+    for node in board:
+        if isinstance(node, list) and node and node[0].startswith("gr_") and child(node, "layer") \
+                and COPPER.match(layer(node)):
+            raise SystemExit(f"{key}: a {node[0]} on {layer(node)}")
+    texts = children(board, "gr_text")
+    if len(texts) != 1 or texts[0][1] != EXPECT[key]["silk"] or layer(texts[0]) != "F.SilkS":
+        raise SystemExit(f"{key}: the board's text is {[(t[1], layer(t)) for t in texts]}, "
+                         f"not one {EXPECT[key]['silk']!r} on F.SilkS")
+
+
+def pad_outline(fp: Footprint, pad: list):
+    """A pad's copper as segments of a centre line plus a half width: a
+    circle or a stadium is its spine and radius, a rectangle its four sides
+    and nothing more."""
+    at = nums(child(pad, "at"))
+    cx, cy = at[:2]
+    # A pad's own angle in the file is its angle on the board, footprint's
+    # included; in the footprint's frame that is the difference.
+    turn = math.radians((at[2] if len(at) > 2 else 0.0) - fp.angle)
+    w, h = nums(child(pad, "size"))
+    shape = pad[3]
+
+    def local(dx, dy):
+        return fp.place(cx + dx * math.cos(turn) + dy * math.sin(turn),
+                        cy - dx * math.sin(turn) + dy * math.cos(turn))
+    if shape in ("circle", "oval"):
+        half = (abs(w - h)) / 2
+        spine = (local(-half, 0), local(half, 0)) if w >= h else (local(0, -half), local(0, half))
+        return [spine], min(w, h) / 2
+    if shape in ("rect", "roundrect"):
+        pts = [local(sx * w / 2, sy * h / 2) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        return list(zip(pts, pts[1:] + pts[:1])), 0.0
+    raise SystemExit(f"{fp.ref} pad {pad[1]} is a {shape}, which this does not measure")
+
+
+def courtyard_points(fp: Footprint, step=0.05):
+    """Points along a footprint's courtyard, tab frame, every 0.05 or so."""
+    for g in fp.courtyard():
+        if g[0] == "fp_line":
+            a, b = (nums(child(g, k)) for k in ("start", "end"))
+            n = max(1, math.ceil(math.dist(a, b) / step))
+            for i in range(n + 1):
+                yield fp.place(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n)
+        elif g[0] == "fp_circle":
+            c, e = nums(child(g, "center")), nums(child(g, "end"))
+            r = math.dist(c, e)
+            n = max(8, math.ceil(math.tau * r / step))
+            for i in range(n):
+                yield fp.place(c[0] + r * math.cos(math.tau * i / n), c[1] + r * math.sin(math.tau * i / n))
+        else:
+            raise SystemExit(f"{fp.ref}'s courtyard has a {g[0]}, which this does not measure")
+
+
+#: The closest a cleared pad comes to the edge, for the summary line.
+closest: dict[str, float] = {}
+
+
+def test_edge_clearance(board, key):
+    chain = outline_chain(board)
+    fps = footprints(board)
+    best = math.inf
+    for ref in CLEARED:
+        fp = fps[ref]
+        for pad in fp.pads():
+            segments, radius = pad_outline(fp, pad)
+            if not inside(chain, fp.pad_centre(pad)):
+                raise SystemExit(f"{key}: {ref} pad {pad[1]} is off the board")
+            gap = min(edge_distance(chain, a, b) for a, b in segments) - radius
+            best = min(best, gap)
+            if gap < EDGE_CLEARANCE - 0.001:
+                raise SystemExit(f"{key}: {ref} pad {pad[1]} at {_k(fp.pad_centre(pad))} "
+                                 f"is {gap:.3f} from the edge, under {EDGE_CLEARANCE}")
+        points = list(courtyard_points(fp))
+        if not points:
+            raise SystemExit(f"{key}: {ref} has no courtyard")
+        for p in points:
+            if not inside(chain, p):
+                raise SystemExit(f"{key}: {ref}'s courtyard at {_k(p)} is off the board")
+    closest[key] = best
+
+
+def strip_uuids(text: str) -> list[str]:
+    return [line for line in text.splitlines() if not re.match(r'^\s*\(uuid "', line)]
+
+
+def test_regenerated(board_dir: Path, regen_dir: Path, key: str):
+    name = f"raspmod-{key}.kicad_pcb"
+    committed, fresh = board_dir / name, regen_dir / name
+    if not fresh.exists():
+        raise SystemExit(f"{fresh} not found: run scripts/kicad10.sh boards {regen_dir.parent}")
+    a, b = strip_uuids(committed.read_text()), strip_uuids(fresh.read_text())
+    if a != b:
+        diff = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+        raise SystemExit(f"{key}: {committed} differs from {fresh} at line {diff + 1} "
+                         f"(uuid lines aside): regenerate it")
+
+
+def test_project(board_dir: Path, key: str):
+    pro = board_dir / f"raspmod-{key}.kicad_pro"
+    try:
+        rules = json.loads(pro.read_text())["board"]["design_settings"]["rules"]
+    except (OSError, ValueError, KeyError) as e:
+        raise SystemExit(f"{key}: {pro} has no design rules: {e}")
+    want = json.loads((ROOT / "TTDB_2_Raspi.kicad_pro").read_text())["board"]["design_settings"]["rules"]
+    if rules != want:
+        raise SystemExit(f"{key}: {pro}'s design rules are not TTDB_2_Raspi.kicad_pro's")
+
+
+def check(board_dir: Path, regenerated_dir: Path) -> None:
+    """Every test on one board, its key being its directory's name."""
+    key = board_dir.name
+    pcb = board_dir / f"raspmod-{key}.kicad_pcb"
+    if not pcb.exists():
+        raise SystemExit(f"{pcb.relative_to(ROOT) if pcb.is_relative_to(ROOT) else pcb} not found")
+    board = parse(pcb.read_text())
+    test_outline(board, key)
+    test_socket(board, key)
+    test_plugs(board, key)
+    test_holes(board, key)
+    test_nothing_else(board, key)
+    test_edge_clearance(board, key)
+    test_regenerated(board_dir, regenerated_dir, key)
+    test_project(board_dir, key)
+
+
+def main(argv: list[str]) -> None:
+    if len(argv) != 2:
+        raise SystemExit(f"usage: {argv[0]} REGENERATED_DIR")
+    regen = Path(argv[1])
+    for key in EXPECT:
+        check(ROOT / "boards" / key, regen / key)
+        print(f"{key}: ok, socket and hole pads at least {closest[key]:.2f} from the edge")
+    print(", ".join(EXPECT) + ": ok")
+
+
+if __name__ == "__main__":
+    main(sys.argv)
