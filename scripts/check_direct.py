@@ -4,11 +4,15 @@ Compares the upstream board with the direct one, footprint by footprint:
 every part that is still there has the same pads at the same place, the
 same numbers and the same nets; the parts that were meant to go are gone;
 J1 gained its forty SMT pads on the back, one per hole, each on its hole's
-net; and the outline is 10 mm shorter on the left and nothing else.
+net; J11 and FID2 moved by exactly their offsets; and the outline is the
+Pi-length body with the tab over the Pi, the notch beside pin 40 and the
+step at the USB end, with H1 and H2 on the Pi's MT4 and MT3.
 
 Run: scripts/kicad10.sh verify
 """
+import math
 import sys
+from typing import NamedTuple
 
 import pcbnew
 
@@ -17,6 +21,18 @@ REMOVED = {"J9", "J10", "SW1", "R1", "R2", "C1"}
 #: How far the socket's SMT pads sit from their holes, across the rows:
 #: make_direct.py's SMT_ROW less the half pitch.
 SMT_OFFSET = 4.18 - 1.27
+
+#: The board frame: x' along the header from the tab's pin-40 end, y' up
+#: from the plug edge; KiCad's y runs down.  Pin 1 is at (57.28, 27.04).
+FX, FY = 78.6, 73.1
+
+EXPECT_EXTENT = (-19.35, 0.0, 65.65, 31.3)          # board frame, x' and y'
+EXPECT_HOLES = {"H1": (4.15, 25.81), "H2": (62.15, 25.81)}
+NOTCH = (0.65, 29.0, 7.15, 31.3)                     # no board here
+STEP = (-19.35, 22.0, 0.65, 31.3)                    # nor here
+#: Parts moved on purpose, by how much in the board frame: J11 out of H1's
+#: land, FID2 out of H2's.
+MOVED = {"J11": (-6.8, -2.46), "FID2": (2.2, -5.0)}
 
 
 def pads(board):
@@ -40,10 +56,129 @@ def refs(board):
     return {fp.m_Uuid.AsString(): fp.GetReference() for fp in board.GetFootprints()}
 
 
+def to_frame(x, y):
+    """KiCad nanometres to the board frame, millimetres."""
+    return x / MM - FX, FY - y / MM
+
+
 def outline(board):
     box = board.GetBoardEdgesBoundingBox()
     return (round(box.GetX() / MM, 3), round(box.GetY() / MM, 3),
             round(box.GetRight() / MM, 3), round(box.GetBottom() / MM, 3))
+
+
+def outline_extent(board):
+    """The Edge.Cuts bounding box in the board frame, to 0.01."""
+    box = board.GetBoardEdgesBoundingBox()
+    x0, y1 = to_frame(box.GetX(), box.GetY())
+    x1, y0 = to_frame(box.GetRight(), box.GetBottom())
+    # The edge's own line width pads the box; the outline is its centre.
+    w = 0.05 / 2
+    return tuple(round(v, 2) for v in (x0 + w, y0 + w, x1 - w, y1 - w))
+
+
+_polygons = {}
+
+
+def outline_polygon(board):
+    """The Edge.Cuts chain as KiCad joins it, one closed polygon."""
+    if id(board) not in _polygons:
+        poly = pcbnew.SHAPE_POLY_SET()
+        if not board.GetBoardPolygonOutlines(poly, False) or poly.OutlineCount() != 1:
+            raise SystemExit("the board edge is not one closed outline")
+        _polygons[id(board)] = poly
+    return _polygons[id(board)]
+
+
+def inside_outline(board, x, y):
+    return outline_polygon(board).Contains(
+        pcbnew.VECTOR2I(round((x + FX) * MM), round((FY - y) * MM)))
+
+
+def edge_distance(board, x, y):
+    """How far a board-frame point is from the nearest edge, in mm."""
+    chain = outline_polygon(board).Outline(0)
+    pts = [to_frame(chain.CPoint(i).x, chain.CPoint(i).y)
+           for i in range(chain.PointCount())]
+    best = math.inf
+    for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
+        dx, dy = x2 - x1, y2 - y1
+        t = max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy or 1)))
+        best = min(best, math.hypot(x - x1 - t * dx, y - y1 - t * dy))
+    return best
+
+
+class Part(NamedTuple):
+    x: float
+    y: float
+    drill: float
+    courtyard: tuple
+    courtyard_dia: float
+
+
+def footprint(board, ref):
+    """A footprint's origin, first drill and courtyard box, board frame.
+
+    The box is the courtyard as drawn, the centres of its lines and the
+    circle's own radius: KiCad's courtyard polygon is inflated a little by
+    the line's width and its arc approximation.
+    """
+    fp = board.FindFootprintByReference(ref)
+    if fp is None:
+        raise AssertionError(f"{ref} is not on the board")
+    x, y = to_frame(fp.GetPosition().x, fp.GetPosition().y)
+    pads = list(fp.Pads())
+    drill = round(pads[0].GetDrillSize().x / MM, 3) if pads else 0.0
+    pts = []
+    for g in fp.GraphicalItems():
+        if g.GetLayer() not in (pcbnew.F_CrtYd, pcbnew.B_CrtYd):
+            continue
+        if g.GetShape() == pcbnew.SHAPE_T_CIRCLE:
+            c, r = g.GetCenter(), g.GetRadius()
+            pts += [(c.x - r, c.y - r), (c.x + r, c.y + r)]
+        else:
+            pts += [(g.GetStart().x, g.GetStart().y), (g.GetEnd().x, g.GetEnd().y)]
+    if not pts:
+        raise AssertionError(f"{ref} has no courtyard")
+    xs, ys = zip(*(to_frame(*p) for p in pts))
+    box = (min(xs), min(ys), max(xs), max(ys))
+    return Part(x, y, drill, box, round(box[2] - box[0], 2))
+
+
+def box(part):
+    return part.courtyard
+
+
+def overlaps(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def test_outline(after):
+    got = outline_extent(after)
+    assert all(abs(g - e) < 0.01 for g, e in zip(got, EXPECT_EXTENT)), \
+        f"outline extent {got}, expected {EXPECT_EXTENT}"
+    for x, y in ((3.0, 30.0), (-10.0, 25.0)):            # inside notch / step
+        assert not inside_outline(after, x, y), f"board at ({x}, {y}), in the notch or step"
+    for x, y in ((3.0, 28.0), (30.0, 31.0), (-10.0, 21.0)):
+        assert inside_outline(after, x, y), f"no board at ({x}, {y})"
+
+
+def test_holes(after):
+    for ref, (x, y) in EXPECT_HOLES.items():
+        fp = footprint(after, ref)
+        assert abs(fp.x - x) < 0.01 and abs(fp.y - y) < 0.01, \
+            f"{ref} at ({fp.x:.2f}, {fp.y:.2f}), expected ({x}, {y})"
+        assert fp.drill == 2.75 and fp.courtyard_dia == 6.2, \
+            f"{ref} drill {fp.drill}, courtyard {fp.courtyard_dia}"
+
+
+def test_j11_clear(after):
+    j11 = box(footprint(after, "J11"))
+    for cx, cy in EXPECT_HOLES.values():
+        assert not overlaps(j11, (cx - 3.1, cy - 3.1, cx + 3.1, cy + 3.1)), \
+            f"J11's courtyard {j11} reaches a hole's land at ({cx}, {cy})"
+    assert not overlaps(j11, NOTCH) and not overlaps(j11, STEP), \
+        f"J11's courtyard {j11} is in the notch or the step"
 
 
 before = pcbnew.LoadBoard(sys.argv[1])
@@ -64,6 +199,12 @@ for key, val in b.items():
         continue
     if key not in a:
         problems.append(f"{rb[u]} pad {num} ({kind}) is missing")
+    elif rb[u] in MOVED:
+        dx, dy = MOVED[rb[u]]
+        want = (round(val[0] + dx, 4), round(val[1] - dy, 4), val[2])
+        if a[key] != want:
+            problems.append(f"{rb[u]} pad {num}: was {val}, now {a[key]}, "
+                            f"expected moved by ({dx}, {dy}) to {want}")
     elif rb[u] == "J1" and num == "17":
         # The one deliberate change of net: pin 17 comes off the 3V3 rail,
         # for the reason make_direct.py gives beside RAIL_Y.
@@ -78,7 +219,8 @@ for key, val in b.items():
 for key in a:
     if key not in b:
         u, num, kind = key
-        if not (ra[u] == "J1" and kind == "smd"):
+        if not (ra[u] == "J1" and kind == "smd") \
+                and not (ra[u] in EXPECT_HOLES and kind == "tht"):
             problems.append(f"unexpected new pad {ra[u]} {num} ({kind})")
 smt = {k[1]: v for k, v in a.items() if ra[k[0]] == "J1" and k[2] == "smd"}
 tht = {k[1]: v for k, v in a.items() if ra[k[0]] == "J1" and k[2] == "tht"}
@@ -101,13 +243,19 @@ for num, (x, y, net) in smt.items():
         problems.append(f"J1 SMT pad {num} is on the wrong side of its hole")
 
 ob, oa = outline(before), outline(after)
-if (round(oa[0] - ob[0], 3), oa[1] - ob[1], oa[2] - ob[2], oa[3] - ob[3]) != (10.0, 0.0, 0.0, 0.0):
-    problems.append(f"outline was {ob}, now {oa}: not a 10 mm cut on the left")
+for test in (test_outline, test_holes, test_j11_clear):
+    try:
+        test(after)
+    except AssertionError as e:
+        problems.append(f"{test.__name__}: {e}")
 
 for fp in after.GetFootprints():
     for p in fp.Pads():
-        if p.GetPosition().x < (oa[0] + 0.5) * MM:
-            problems.append(f"{fp.GetReference()} pad {p.GetNumber()} is within 0.5 mm of the new edge")
+        x, y = to_frame(p.GetPosition().x, p.GetPosition().y)
+        if not inside_outline(after, x, y) or edge_distance(after, x, y) < 0.5:
+            problems.append(f"{fp.GetReference()} pad {p.GetNumber()} at "
+                            f"({x:.2f}, {y:.2f}) is off the board or within "
+                            "0.5 mm of its edge")
 
 removed = sorted(rb[u] for u in rb if u not in ra)
 print(f"{len(kept)} parts kept, {len(removed)} removed ({', '.join(removed)}), "
@@ -115,6 +263,7 @@ print(f"{len(kept)} parts kept, {len(removed)} removed ({', '.join(removed)}), "
 if problems:
     print("\n".join(problems))
     sys.exit(1)
-print("every kept pad is where it was, on its net; J1's 40 SMT pads are "
-      "beside their holes on the same nets; the outline is 10 mm shorter on "
-      "the left and nothing else")
+print("every kept pad is where it was, on its net, J11 and FID2 moved by "
+      "their offsets; J1's 40 SMT pads are beside their holes on the same "
+      "nets; the outline is the tab, notch and step; H1 and H2 are on the "
+      "Pi's holes and J11 is clear of their lands")
