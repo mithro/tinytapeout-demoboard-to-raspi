@@ -33,6 +33,12 @@ STEP = (-19.35, 22.0, 0.65, 31.3)                    # nor here
 #: Parts moved on purpose, by how much in the board frame: J11 out of H1's
 #: land, FID2 out of H2's.
 MOVED = {"J11": (-6.8, -2.46), "FID2": (2.2, -5.0)}
+#: J11's courtyard stays off these parts' courtyards: the socket, P1's
+#: plug (J2), J8, and J5, which it was moved past.
+J11_NEIGHBOURS = ("J1", "J2", "J8", "J5")
+#: The 3V3 rail and J11's two feeds keep this far from J1's pads, edge to
+#: edge on the same layer, and this far from other nets' tracks.
+TO_SOCKET_PAD, TO_TRACK = 0.5, 0.3
 
 
 def pads(board):
@@ -153,6 +159,98 @@ def overlaps(a, b):
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
+def _point_segment(px, py, ax, ay, bx, by):
+    dx, dy = bx - ax, by - ay
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy or 1)))
+    return math.hypot(px - ax - t * dx, py - ay - t * dy)
+
+
+def _crosses(a, b, c, d):
+    def side(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    return (side(a, b, c) * side(a, b, d) < 0) and (side(c, d, a) * side(c, d, b) < 0)
+
+
+def segment_distance(a, b, c, d):
+    """Closest approach of segments ab and cd, centre lines, mm."""
+    if _crosses(a, b, c, d):
+        return 0.0
+    return min(_point_segment(*a, *c, *d), _point_segment(*b, *c, *d),
+               _point_segment(*c, *a, *b), _point_segment(*d, *a, *b))
+
+
+def _ends(track):
+    return (to_frame(track.GetStart().x, track.GetStart().y),
+            to_frame(track.GetEnd().x, track.GetEnd().y))
+
+
+def pad_gap(track, pad):
+    """Copper to copper, a track and a round or axis-aligned square pad."""
+    a, b = _ends(track)
+    half = track.GetWidth() / MM / 2
+    layer = track.GetLayer()
+    c = to_frame(pad.GetPosition().x, pad.GetPosition().y)
+    size = pad.GetSize(layer)
+    if pad.GetShape(layer) in (pcbnew.PAD_SHAPE_CIRCLE, pcbnew.PAD_SHAPE_OVAL) \
+            and size.x == size.y:
+        return _point_segment(*c, *a, *b) - size.x / MM / 2 - half
+    bb = pad.GetBoundingBox()
+    x0, y1 = to_frame(bb.GetX(), bb.GetY())
+    x1, y0 = to_frame(bb.GetRight(), bb.GetBottom())
+    corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    if any(x0 <= p[0] <= x1 and y0 <= p[1] <= y1 for p in (a, b)):
+        return -half
+    return min(segment_distance(a, b, p, q)
+               for p, q in zip(corners, corners[1:] + corners[:1])) - half
+
+
+def j11_feeds(board):
+    """The 3V3 rail and J11's feeds: every VDD track, and the +3V3 tracks
+    from J11's pin 1 to the first pad they reach."""
+    tracks = [t for t in board.GetTracks() if t.GetClass() == "PCB_TRACK"]
+    out = [t for t in tracks if t.GetNetname() == "VDD"]
+    j11 = board.FindFootprintByReference("J11")
+    pin1 = next(p for p in j11.Pads() if p.GetNumber() == "1")
+    others = [p for fp in board.GetFootprints() for p in fp.Pads() if fp != j11]
+    here = to_frame(pin1.GetPosition().x, pin1.GetPosition().y)
+    while True:
+        nxt = [t for t in tracks if t.GetNetname() == "+3V3" and t not in out
+               and any(math.dist(e, here) < 0.01 for e in _ends(t))]
+        if len(nxt) != 1:
+            break
+        out.append(nxt[0])
+        a, b = _ends(nxt[0])
+        here = b if math.dist(a, here) < 0.01 else a
+        if any(p.HitTest(pcbnew.VECTOR2I(round((here[0] + FX) * MM), round((FY - here[1]) * MM)))
+               for p in others):
+            break
+    return out
+
+
+#: The closest the rail and feeds come, for the summary line.
+closest = {"pad": math.inf, "track": math.inf}
+
+
+def test_feed_clearance(after):
+    feeds = j11_feeds(after)
+    j1 = after.FindFootprintByReference("J1")
+    tracks = [t for t in after.GetTracks() if t.GetClass() == "PCB_TRACK"]
+    for f in feeds:
+        for pad in j1.Pads():
+            if pad.IsOnLayer(f.GetLayer()) and pad.GetNetname() != f.GetNetname():
+                gap = pad_gap(f, pad)
+                closest["pad"] = min(closest["pad"], gap)
+                assert gap >= TO_SOCKET_PAD - 0.001, \
+                    f"{f.GetNetname()} track {_ends(f)} is {gap:.3f} from J1 pad {pad.GetNumber()}"
+        for t in tracks:
+            if t.GetLayer() == f.GetLayer() and t.GetNetname() != f.GetNetname():
+                gap = segment_distance(*_ends(f), *_ends(t)) \
+                    - (f.GetWidth() + t.GetWidth()) / MM / 2
+                closest["track"] = min(closest["track"], gap)
+                assert gap >= TO_TRACK - 0.001, \
+                    f"{f.GetNetname()} track {_ends(f)} is {gap:.3f} from {t.GetNetname()} {_ends(t)}"
+
+
 def test_outline(after):
     got = outline_extent(after)
     assert all(abs(g - e) < 0.01 for g, e in zip(got, EXPECT_EXTENT)), \
@@ -179,6 +277,10 @@ def test_j11_clear(after):
             f"J11's courtyard {j11} reaches a hole's land at ({cx}, {cy})"
     assert not overlaps(j11, NOTCH) and not overlaps(j11, STEP), \
         f"J11's courtyard {j11} is in the notch or the step"
+    for ref in J11_NEIGHBOURS:
+        other = box(footprint(after, ref))
+        assert not overlaps(j11, other), \
+            f"J11's courtyard {j11} overlaps {ref}'s {other}"
 
 
 before = pcbnew.LoadBoard(sys.argv[1])
@@ -243,7 +345,7 @@ for num, (x, y, net) in smt.items():
         problems.append(f"J1 SMT pad {num} is on the wrong side of its hole")
 
 ob, oa = outline(before), outline(after)
-for test in (test_outline, test_holes, test_j11_clear):
+for test in (test_outline, test_holes, test_j11_clear, test_feed_clearance):
     try:
         test(after)
     except AssertionError as e:
@@ -266,4 +368,6 @@ if problems:
 print("every kept pad is where it was, on its net, J11 and FID2 moved by "
       "their offsets; J1's 40 SMT pads are beside their holes on the same "
       "nets; the outline is the tab, notch and step; H1 and H2 are on the "
-      "Pi's holes and J11 is clear of their lands")
+      "Pi's holes and J11 is clear of their lands and its neighbours; the "
+      f"3V3 rail and J11's feeds come {closest['pad']:.3f} from J1's pads "
+      f"and {closest['track']:.3f} from other nets' tracks at the closest")
