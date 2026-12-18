@@ -305,20 +305,22 @@ def drop_footprints(text: str) -> tuple[str, list[str]]:
 #: The Pi's two 3V3 pins are one rail, and the socket's contact is rated
 #: 3 A against three Pmods' 100 mA each.
 RAIL_Y = 30.35
-#: Where the rail turns down, in the tab frame: 0.83 right of the notch's
-#: side, its track's edge 0.63 from the board edge there, and down to
-#: below the notch's floor, from where move_j11 takes it on to J11.  That
-#: closes the strip's left end, which used to open into the pour round
-#: J11; the strip is still whole, and pin 39, a ground pin with clear pour
-#: on the back to its left, joins it to the rest.
-RAIL_FOOT = (NOTCH[2] + 0.83, 28.0)
+#: Where the rail comes down to, in the tab frame, at 45 degrees from the
+#: top run: the diagonal passes between the notch's inner corner and pin
+#: 39, 0.73 from the board edge and 0.72 from the pad, and ends in the
+#: lane between H1 and pins 39/40, from where move_j11 takes it on to
+#: J11.  That closes the strip's left end, which used to open into the
+#: pour round J11; the strip is still whole, and pin 39, a ground pin with
+#: clear pour on the back to its left, joins it to the rest.
+RAIL_FOOT = (7.3, 27.83)
 
 
 def rebuild_vdd_rail(text: str) -> str:
     """The 3V3 rail along the top edge, redrawn on the front copper.
 
-    Pin 1 up to the rail, along to the notch beside pin 40 and down beside
-    it, to RAIL_FOOT, where move_j11's feed to the power jumper J11 starts.
+    Pin 1 up to the rail, along to pin 40 and down past the notch's
+    corner, to RAIL_FOOT, where move_j11's feed to the power jumper J11
+    starts.
     The old rail's four back segments, the two front stubs that met it at
     pin 17, and its two vias all go.
     """
@@ -346,10 +348,11 @@ def rebuild_vdd_rail(text: str) -> str:
     pin1 = (67.28, 27.04)
     rise = RAIL_Y - pin1[1]                        # a 45 degree corner
     foot = (RAIL_FOOT[0] + CUT_X, RAIL_FOOT[1])
+    turn = (foot[0] + RAIL_Y - foot[1], RAIL_Y)     # 45 degrees down to it
     path = [
         (pin1, (pin1[0] - rise, RAIL_Y)),
-        ((pin1[0] - rise, RAIL_Y), (foot[0], RAIL_Y)),
-        ((foot[0], RAIL_Y), foot),
+        ((pin1[0] - rise, RAIL_Y), turn),
+        (turn, foot),
     ]
     rail = ""
     for (x0, y0), (x1, y1) in path:
@@ -597,6 +600,20 @@ def drop_copper(text: str) -> tuple[str, list[str]]:
         text = remove_blocks(text, spans)
 
 
+#: Upstream's pour: a rectangle 3 mm or so past its board on every side.
+ZONE_PTS = "(xy 143.9 37.1) (xy 143.9 79.6) (xy 61.4 79.6) (xy 61.4 37.1)"
+
+
+def grow_zone(text: str) -> str:
+    """The ground pour's rectangle widened to the new outline's ends, 3 mm
+    past them as upstream's was; KiCad clips the fill to the board."""
+    x0 = kicad(min(x for x, _ in OUTLINE) - 3.0, 0)[0]
+    x1 = kicad(max(x for x, _ in OUTLINE) + 3.0, 0)[0]
+    return replace_once(text, ZONE_PTS,
+                        f"(xy {mm(x1)} 37.1) (xy {mm(x1)} 79.6) "
+                        f"(xy {mm(x0)} 79.6) (xy {mm(x0)} 37.1)")
+
+
 def strip_zone_fills(text: str) -> str:
     """The pour is refilled by KiCad; a stale fill would cover the cut."""
     spans = []
@@ -728,8 +745,11 @@ def socket_footprint(block: str) -> str:
     court = (cx - reach - 0.25, y0 - 0.65, cx + reach + 0.25, y1 + 0.65)
     g = rect_lines(*body, "B.Fab", 0.1) + rect_lines(*body, "F.Fab", 0.1)
     g += rect_lines(*court, "B.CrtYd", 0.05)
-    for y in (y0 - 0.4, y1 + 0.4):
-        g += fp_line((cx - 3.5, y), (cx + 3.5, y), "B.SilkS", 0.12)
+    # The pin-40 end's line stops 0.2 short of the notch's floor: across
+    # the rows the footprint's x is the board's y' down from pin 1's 27.04.
+    notch = 27.04 - (NOTCH[1] - 0.2)
+    g += fp_line((cx - 3.5, y0 - 0.4), (cx + 3.5, y0 - 0.4), "B.SilkS", 0.12)
+    g += fp_line((notch, y1 + 0.4), (cx + 3.5, y1 + 0.4), "B.SilkS", 0.12)
     # Pin 1: a chamfer on the fab outlines and a bar on the silk, at the
     # end where the square pad is.
     g += fp_line((body[0], y0 + 1.5), (body[0] + 1.5, y0), "B.Fab", 0.1)
@@ -984,10 +1004,14 @@ J11_AT = (-4.0, 17.5)
 #: Where it was, pin 1 and pin 2; and J5's pin 6, +3V3, that pin 1 feeds.
 J11_WAS = {1: (2.8, 19.96), 2: (2.8, 22.5)}
 J5_3V3 = (1.39, 15.56)
-#: The 3V3 feed's way down from the rail's foot: between H1 and the
-#: socket's last pins at x' 7.3, and along under the step's corner at
-#: y' 21.22, above the /P1_4 track that climbs to pin 37.
-J11_FEED = (7.3, 21.22)
+#: The 3V3 feed's way down from the rail's foot: straight down the lane
+#: between H1 and the socket's last pins at x' 7.3, 0.67 from pins 39 and
+#: 40 and 0.49 from the stitching vias beside H1; then a 45 degree
+#: chamfer, J11_CHAMFER long each way, parallel to the /P1_4 track that
+#: climbs to pin 37 and 0.52 from it, and along under the step's corner at
+#: y' 21.0, 0.8 from it.
+J11_FEED = (7.3, 21.0)
+J11_CHAMFER = 0.6
 #: Its silk: "3v3" by pin 1, and "PWR" in a bracket on the other side.
 J11_SILK = ['(gr_text "3v3"\n\t\t(at 80.3 52.5 90)',
             '(gr_text "PWR"\n\t\t(at 84.5 53.7 90)',
@@ -1030,9 +1054,7 @@ def move_j11(text: str) -> str:
     segments to where it meets a pad or ends.  The new ones: from the
     rail's foot down between H1 and the socket's last pins, along under
     the step's corner and into pin 2; from pin 1 at 45 degrees to the
-    height of J5's pin and straight into it.  Clearances: 0.25 to the
-    /P1_4 track it passes over, 0.36 to pin 39, 0.49 to the stitching vias
-    beside H1, 0.58 under the step's corner.
+    height of J5's pin and straight into it.  Clearances at J11_FEED.
     """
     def at(p, q):
         return abs(p[0] - q[0]) < 0.01 and abs(p[1] - q[1]) < 0.01
@@ -1055,7 +1077,7 @@ def move_j11(text: str) -> str:
 
     fx, fy = J11_FEED
     drop = fy - (y + 2.54)                          # pin 2 is above pin 1
-    vdd = [RAIL_FOOT, (fx, RAIL_FOOT[1] - (RAIL_FOOT[0] - fx)), (fx, fy),
+    vdd = [RAIL_FOOT, (fx, fy + J11_CHAMFER), (fx - J11_CHAMFER, fy),
            (x + drop, fy), (x, y + 2.54)]
     v3 = [(x, y), (x + (y - J5_3V3[1]), J5_3V3[1]), J5_3V3]
     a, _ = top_level_blocks(text, "segment")[0]
@@ -1310,6 +1332,7 @@ def main() -> None:
     pcb = move_fiducial(pcb)
     pcb = add_mounting_holes(pcb)
     print(f"J11 to {J11_AT}, FID2 to {FID2_AT}; holes at {HOLES}")
+    pcb = grow_zone(pcb)
     pcb = strip_zone_fills(pcb)
     pcb = swap_footprints(pcb)
     pcb = release_pin17(pcb)
