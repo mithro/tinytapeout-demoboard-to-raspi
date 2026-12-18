@@ -75,9 +75,12 @@ above the Pi's top face and its top 7.94; its plug rows are then 1.27 and
 3.81 mm above that, and a standard right-angle Pmod host socket has its
 rows 4.53 and 7.07 mm above its own board, so the FPGA board's top face
 sits **4.68 mm above the Pi's**. The board's holes take **M2.5 x 6
-female/female standoffs** to the Pi: 6 mm against the 6.34 mm gap, which
-the socket's +/-0.3 mm takes up; a longer standoff would lift the socket
-off the header. The mechanical drawings of this board and of two base
+female/female standoffs over a 0.5 mm washer**, 6.5 mm in all, to the Pi:
+0.16 mm over the 6.34 mm gap. A bare 6 mm standoff would be 0.34 mm short,
+more than the socket's +/-0.3 mm, and would pull the board down onto a
+socket already seated on the header's body, straining its solder; 0.16 mm
+over only lifts the socket that much off the body, out of a 3.8 mm
+engagement. The mechanical drawings of this board and of two base
 plates that hold it with a Pi and a demoboard or an Arty are
 in [fpgas.online-mechanical](https://github.com/fpgas-online/fpgas.online-mechanical)
 (`ACC-HAT-DRMOD`, `BP-TT`, `BP-ARTY`).
