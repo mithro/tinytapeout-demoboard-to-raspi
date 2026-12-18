@@ -232,7 +232,7 @@
 		(layer "B.SilkS")
 	)
 	(fp_line
-		(start -2.23 50.43)
+		(start -1.76 50.43)
 		(end 4.77 50.43)
 		(stroke
 			(width 0.12)
