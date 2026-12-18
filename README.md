@@ -109,3 +109,128 @@ the Pi's MT4 and MT3 with a 2.75 mm drill and a 6.2 mm courtyard, and that
 J11 is clear of both lands. `check` reports no unconnected items and no
 parity issues; what it does report is the same class of silkscreen warning
 and library notice the untouched original reports, fewer of them.
+
+## Two bare boards (`boards/`)
+
+The direct variant again from a clean sheet, as two boards that carry only
+what the mechanics depend on: the 2x20 socket onto the Pi's 40-pin header,
+the three right-angle Pmod plugs, and the two M2.5 holes on the Pi's MT4
+and MT3. There are no tracks, nets, pour, schematic or other parts yet;
+routing waits until the two have been compared.
+
+- **THT** (`boards/tht/raspmod-tht.kicad_pcb`): KiCad's own 2x20 2.54 mm
+  through-hole female header (8.5 mm tall), flipped to the underside, and
+  the Tiny Tapeout library's underside right-angle plugs, so the plugs'
+  bodies hang **under** the board, between it and the Pi. The board stands
+  11.04 mm up, clear of the 3B+/4B PoE header, so the tab is a plain
+  rectangle up to y' 29.5 with no notch.
+- **SMT** (`boards/smt/raspmod-smt.kicad_pcb`): the direct variant's parts,
+  the Adafruit 2187 (Kaweei CS25582) low-profile SMT socket under the board
+  and the mirrored right-angle plugs **on top**, with the direct variant's
+  notch beside pin 40 for the PoE header. The CS25582 has no 3D model, so
+  the renders show its pads and not its body.
+
+Both are 85 mm long, the Pi's length, 1.6 mm FR4 with two layers, and keep
+this project's design rules (`TTDB_2_Raspi.kicad_pro`). The tab is the
+HAT's 65 mm width over the Pi; the step at the USB end stays outside the
+Pi's edge.
+
+![THT board, top](images/raspmod-tht-top.png)
+![THT board, underside](images/raspmod-tht-bottom.png)
+![THT board, from above](images/raspmod-tht-iso.png)
+![THT board, side-on from the plug edge: plugs and socket under](images/raspmod-tht-side.png)
+
+![SMT board, top](images/raspmod-smt-top.png)
+![SMT board, underside](images/raspmod-smt-bottom.png)
+![SMT board, from above](images/raspmod-smt-iso.png)
+![SMT board, side-on from the plug edge: plugs on top](images/raspmod-smt-side.png)
+
+### The stacks
+
+Heights above the Pi's top face. The host board is the Arty or the Tiny
+Tapeout demoboard, whose Pmod host rows are 4.53 and 7.07 mm above its top
+face; the plugs' rows are 1.27 and 3.81 mm from the board face they stand
+on.
+
+| | THT, plugs under | SMT (2187), plugs on top |
+|---|---|---|
+| Socket body | 8.5, standard 2x20 female | 3.8, CS25582 |
+| Board underside | 2.54 + 8.5 = **11.04** | 2.54 + 3.8 = **6.34** |
+| Board top face (1.6 PCB) | 12.64 | 7.94 |
+| Plug rows | 11.04 - 1.27 = 9.77, 11.04 - 3.81 = 7.23 | 7.94 + 1.27 = 9.21, 7.94 + 3.81 = 11.75 |
+| Host top face above the Pi's | 7.23 - 4.53 = **2.70** | 9.21 - 4.53 = **4.68** |
+| Board-to-Pi standoff | M2.5 x 11 F/F | M2.5 x 6 F/F over a 0.5 washer |
+| Pi parts that still clash | USB/Ethernet stacks only, 13.5 to 16 tall, x' < -1.0 | those, plus the 3B+/4B PoE header, 8.5 tall at x' 1.65 to 6.65, y' 29.45 to 34.45 |
+
+Under the THT board the PoE header (8.5) and the Pi 5's fan and UART plugs
+(6.3 plugged) all clear 11.04, which is why that board needs no notch.
+
+### Where pin 1 lands
+
+Positions are in the tab frame: x' along the header, y' up from the plug
+edge, in mm; KiCad's own coordinates are x = 78.6 + x', y = 73.1 - y'.
+
+- **J1**, the Pi socket, on both boards: pad 1 (square) at (57.28, 27.04),
+  on the Pi's pin 1; pad 2 at (57.28, 24.50), towards the plugs; pad 39 at
+  (9.02, 27.04). On SMT these are the through-holes; each SMT pad, on the
+  back, sits beside its hole on the side away from the other row (pad 1's
+  at y' 29.95, pad 2's at 21.59).
+- **J2, J3, J4**, the plugs, the same on both boards: pad 1 at
+  (14.14, 5.40), (37.00, 5.40) and (59.86, 5.40). Pads 1 to 6 run along
+  y' 5.40 towards decreasing x', 2.54 apart; pads 7 to 12 run the same way
+  along y' 2.86, nearer the plug edge, 7 beside 1.
+
+### Fab limits the outline meets
+
+Every corner is rounded, outer and inner: R2.0 on the board's own corners,
+R1.0 on the notch's outer corner, and R1.0 on every inside corner (the
+notch's and where the tab meets the body). The shortest straight between
+two rounds is 0.3, on the notch's 2.3 mm sides. Checked on 2026-12-19
+against the fabs' own pages:
+
+| | JLCPCB | NextPCB standard (Rev0) | These boards |
+|---|---|---|---|
+| Inside corner | R0.5 minimum (1 mm bit) | R1.0 minimum (2 mm bit; smaller only on special request, which Rev0 excludes) | R1.0 |
+| Outside corner | no minimum stated | no minimum stated | R2.0, R1.0 |
+| Copper to a routed edge | 0.2 minimum | 0.2 minimum, 0.25 recommended | design rule 0.5; closest pad 0.60 (SMT), 1.61 (THT) |
+| Outline tolerance | +/-0.2 | +/-0.15 | |
+
+NextPCB's Rev0 offer also wants a board at least 50 x 50 mm. These are
+85 x 29.5 (THT) and 85 x 31.3 (SMT), under that in one direction; NextPCB
+panelises smaller boards itself as part of the Rev0 process, which is their
+standard procedure and not a special request, so the files here are the
+single boards and no panel is drawn. Rev0 is also one design per order,
+green mask, 1 oz copper, HASL/ENIG/OSP.
+
+Sources: [JLCPCB capabilities](https://jlcpcb.com/capabilities/Capabilities),
+[JLCPCB board outline guide](https://jlcpcb.com/blog/pcb-board-outline),
+[JLCPCB on inside corners](https://x.com/JLCPCB/status/2115745461751472263),
+[TechOverflow on JLCPCB's 0.5 mm tool radius](https://techoverflow.net/2023/04/12/jlcpcb-which-milling-tool-radius-is-used-for-internal-cutouts/),
+[NextPCB capabilities](https://www.nextpcb.com/pcb-capabilities),
+[NextPCB milling guide](https://www.nextpcb.com/blog/pcb-milling-guide),
+[NextPCB Rev0](https://www.nextpcb.com/blog/what-is-nextpcb-rev0-pcba-service).
+
+### Regenerating them
+
+The boards are written by `scripts/make_boards.py` under KiCad 10's own
+Python, in its Docker image, and proved on the host by
+`scripts/check_boards.py`, which reads the board files' text without
+pcbnew:
+
+```sh
+scripts/kicad10.sh boards         # write boards/tht and boards/smt
+scripts/kicad10.sh boards-verify  # regenerate into tmp/boards, DRC both,
+                                  # and check: outline, parts, clearances,
+                                  # title block, the files byte for byte,
+                                  # design rules, no DRC error
+scripts/kicad10.sh boards-check   # DRC alone, into tmp/drc-{tht,smt}.txt
+scripts/kicad10.sh boards-images  # the renders above, side-on included
+uv run --no-project --with pillow python scripts/check_boards.py tmp/boards --images
+                                  # and the side-on render shows the plugs
+                                  # under THT and on top of SMT
+```
+
+DRC finds no error on either board. The THT board has ten warnings: KiCad's
+socket library is not in the project's library table, the Tiny Tapeout
+plugs' back silkscreen runs over two of their pads and their reference text
+on the back is not mirrored; all come from the library footprints as drawn.
