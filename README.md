@@ -164,6 +164,9 @@ on.
 
 Under the THT board the PoE header (8.5) and the Pi 5's fan and UART plugs
 (6.3 plugged) all clear 11.04, which is why that board needs no notch.
+The USB and Ethernet shells of the 3B, 3B+ and 4B overhang the Pi's edge
+by about 2 mm, into the strip at x' < -1.0 beside either board's tab, as
+they do beside the direct variant's.
 
 ### Where pin 1 lands
 
@@ -190,17 +193,17 @@ against the fabs' own pages:
 
 | | JLCPCB | NextPCB standard (Rev0) | These boards |
 |---|---|---|---|
-| Inside corner | R0.5 minimum (1 mm bit) | R1.0 minimum (2 mm bit; smaller only on special request, which Rev0 excludes) | R1.0 |
+| Inside corner | R0.4 minimum, R0.5 to R1.0 recommended (0.8 mm bit, per JLCPCB's outline guide; the capabilities page states no radius) | R1.0 minimum (2 mm bit; smaller only on special request, which Rev0 excludes) | R1.0 |
 | Outside corner | no minimum stated | no minimum stated | R2.0, R1.0 |
 | Copper to a routed edge | 0.2 minimum | 0.2 minimum, 0.25 recommended | design rule 0.5; closest pad 0.60 (SMT), 1.61 (THT) |
 | Outline tolerance | +/-0.2 | +/-0.15 | |
 
-NextPCB's Rev0 offer also wants a board at least 50 x 50 mm. These are
-85 x 29.5 (THT) and 85 x 31.3 (SMT), under that in one direction; NextPCB
-panelises smaller boards itself as part of the Rev0 process, which is their
-standard procedure and not a special request, so the files here are the
-single boards and no panel is drawn. Rev0 is also one design per order,
-green mask, 1 oz copper, HASL/ENIG/OSP.
+NextPCB's Rev0 page sizes its boards between 50 x 50 and 150 x 250 mm
+and offers panelisation as an option. These are 85 x 29.5 (THT) and
+85 x 31.3 (SMT), under 50 in one direction; whether such a board goes
+through Rev0 on its own or needs their panel is not confirmed with
+NextPCB, so the files here are the single boards and no panel is drawn.
+Rev0 is also one design per order, green mask, 1 oz copper, HASL/ENIG/OSP.
 
 Sources: [JLCPCB capabilities](https://jlcpcb.com/capabilities/Capabilities),
 [JLCPCB board outline guide](https://jlcpcb.com/blog/pcb-board-outline),
@@ -215,7 +218,8 @@ Sources: [JLCPCB capabilities](https://jlcpcb.com/capabilities/Capabilities),
 The boards are written by `scripts/make_boards.py` under KiCad 10's own
 Python, in its Docker image, and proved on the host by
 `scripts/check_boards.py`, which reads the board files' text without
-pcbnew:
+pcbnew.  The plugs come from the `tinytapeout-kicad-libs` submodule, so a
+fresh clone needs `git submodule update --init` first:
 
 ```sh
 scripts/kicad10.sh boards         # write boards/tht and boards/smt
