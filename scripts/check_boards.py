@@ -386,6 +386,15 @@ def test_plugs(board, key):
         want = sorted(field)
         if len(got) != 12 or not all(close(g, w) for g, w in zip(got, want)):
             raise SystemExit(f"{key}: {ref}'s pads are at {[_k(g) for g in got]}, not {want}")
+        # Numbered as the README says: pad 1 at the field's far end on the
+        # row away from the plug edge, pad 7 beside it on the nearer row.
+        # A plug turned half round or with its rows swapped has the same
+        # twelve positions.
+        x1 = max(x for x, _ in field)
+        for number, y in (("1", max(y for _, y in field)), ("7", min(y for _, y in field))):
+            at = [fp.pad_centre(p) for p in fp.pads() if p[1] == number]
+            if len(at) != 1 or not close(at[0], (x1, y)):
+                raise SystemExit(f"{key}: {ref} pad {number} is at {[_k(a) for a in at]}, not {(x1, y)}")
 
 
 def test_holes(board, key):
@@ -526,9 +535,10 @@ def test_header(board, key):
 
 
 def test_regenerated(board_dir: Path, regen_dir: Path, key: str):
-    """The committed board and project are, byte for byte, what the
-    generator writes now: its uuids are seeded, so nothing may differ."""
-    for name in (f"raspmod-{key}.kicad_pcb", f"raspmod-{key}.kicad_pro"):
+    """The committed board, project and library table are, byte for
+    byte, what the generator writes now: its uuids are seeded, so nothing
+    may differ."""
+    for name in (f"raspmod-{key}.kicad_pcb", f"raspmod-{key}.kicad_pro", "fp-lib-table"):
         committed, fresh = board_dir / name, regen_dir / name
         if not fresh.exists():
             raise SystemExit(f"{fresh} not found: run scripts/kicad10.sh boards {regen_dir.parent}")
