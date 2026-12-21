@@ -188,9 +188,6 @@ def add_outline(board: pcbnew.BOARD, outline) -> None:
 
 
 def add_footprint(board: pcbnew.BOARD, ref: str, p: Placement) -> pcbnew.FOOTPRINT:
-    if not LIBS[p.lib].is_dir():
-        raise SystemExit(f"{LIBS[p.lib]} is missing"
-                         + (": run git submodule update --init" if "tinytapeout-kicad-libs" in str(LIBS[p.lib]) else ""))
     fp = pcbnew.FootprintLoad(str(LIBS[p.lib]), p.name)
     if fp is None:
         raise SystemExit(f"{p.lib}:{p.name} not found in {LIBS[p.lib]}")
@@ -268,7 +265,18 @@ def build(key: str, spec: Board, out_dir: Path) -> Path:
     return pcb
 
 
+def check_libraries() -> None:
+    """Every footprint library present, before a board file is touched:
+    a missing one is told (the Tiny Tapeout plugs come from a submodule)
+    instead of an empty board overwriting the committed one."""
+    for lib, path in LIBS.items():
+        if not path.is_dir():
+            raise SystemExit(f"{lib}: {path} is missing"
+                             + (": run git submodule update --init" if "tinytapeout-kicad-libs" in str(path) else ""))
+
+
 def main(out_dir: Path = ROOT / "boards") -> None:
+    check_libraries()
     for key, spec in BOARDS.items():
         print(f"wrote {build(key, spec, out_dir)}")
 
