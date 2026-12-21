@@ -44,3 +44,6 @@ fp-info-cache
 
 # Scratch: DRC and ERC reports, upstream copies for scripts/check_direct.py
 tmp/
+
+# Git worktrees for branches worked on beside the main checkout
+.worktrees/
