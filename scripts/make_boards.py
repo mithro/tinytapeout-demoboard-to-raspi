@@ -188,6 +188,9 @@ def add_outline(board: pcbnew.BOARD, outline) -> None:
 
 
 def add_footprint(board: pcbnew.BOARD, ref: str, p: Placement) -> pcbnew.FOOTPRINT:
+    if not LIBS[p.lib].is_dir():
+        raise SystemExit(f"{LIBS[p.lib]} is missing"
+                         + (": run git submodule update --init" if "tinytapeout-kicad-libs" in str(LIBS[p.lib]) else ""))
     fp = pcbnew.FootprintLoad(str(LIBS[p.lib]), p.name)
     if fp is None:
         raise SystemExit(f"{p.lib}:{p.name} not found in {LIBS[p.lib]}")
